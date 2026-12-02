@@ -1,8 +1,14 @@
-// 智子：組員監看（只看只聽，不開相機和麥克風）
+// 智子：組員監看
+//
+// Phase 3a：組員也有鏡頭和麥克風（預設關，可以隨時開關），看得到導演和其他組員；
+// 開錄時麥克風自動關閉；可以看演員互傳的訊息。
 
 import { ROLE, STORE, streamIdOf } from '../config.js';
 import { createNet } from '../net.js';
-import { el, mount, toast, storage, cleanText, cleanNumber } from '../util.js';
+import { el, mount, toast, storage, cleanText, cleanNumber, randomId } from '../util.js';
+import { SelfMedia, PEER_VIDEO, createRoster, createMediaButtons, broadcastPresence, iconSpeaker, iconChat } from '../meet.js';
+import { ChatBook } from '../chat.js';
+import { createChatViewer } from './chatview.js';
 import { createMonitor, describeStatus } from './monitor.js';
 
 export function renderCrew(app, params) {
@@ -60,30 +66,67 @@ function startCrew(app, params, crewName) {
     });
   }
 
+  // 這支裝置在這個場次的固定編號（重新整理也一樣，別人才不會看到兩個你）
+  const idKey = `zhizi.crewId.${params.room}`;
+  let crewCode = storage.get(idKey, '');
+  if (!/^[a-z0-9]{6}$/.test(crewCode)) { crewCode = randomId(6); storage.set(idKey, crewCode); }
+  const myId = `${params.room}_c${crewCode}`;
+
+  // ── 自己的鏡頭、麥克風（預設關）──
+  const selfMedia = new SelfMedia({ name: crewName });
+  const { mic: micTool, cam: camTool } = createMediaButtons(selfMedia);
+  const speakerTool = el('button', { type: 'button', class: 'tool off', 'aria-pressed': 'false', 'aria-label': '喇叭（關）' }, iconSpeaker(false));
+  const chatTool = el('button', { type: 'button', class: 'tool neutral', 'aria-label': '演員的訊息' }, iconChat(), el('span', { class: 'tool-badge', hidden: true }));
+
   const netChip = el('span', { class: 'chip', dataset: { tone: 'wait' } }, '連線中');
-  const soundButton = el('button', { type: 'button', class: 'btn', 'aria-pressed': 'false' }, '聲音：關');
   const bar = el('header', { class: 'crew-top' },
     el('strong', {}, params.name || '監看'),
     netChip,
-    el('span', { class: 'spacer' }),
-    soundButton,
   );
-  const root = el('div', { class: 'crew' }, bar, stage);
+  const people = el('div', { class: 'people', 'aria-label': '導演和組員' });
+  const toolbar = el('footer', { class: 'crew-tools' }, micTool, camTool, speakerTool, chatTool);
+  const root = el('div', { class: 'crew' }, bar, stage, people, toolbar);
   const recOf = {};
   mount(app, root);
 
-  // 組員預設靜音：現場好幾支手機同時出聲會干擾收音
-  let soundOn = false;
-  soundButton.addEventListener('click', async () => {
-    soundOn = !soundOn;
-    const ok = await Promise.all([monA.setAudio(soundOn), monB.setAudio(soundOn)]);
-    if (soundOn && !ok.some(Boolean)) { soundOn = false; toast('瀏覽器擋住了聲音，請再按一次。', { tone: 'error' }); }
-    soundButton.textContent = soundOn ? '聲音：開' : '聲音：關';
-    soundButton.setAttribute('aria-pressed', String(soundOn));
-  });
-
   const net = createNet(params, `crew:${crewName}`);
   if (net.mockNames) { net.mockNames[idA] = params.nameA; net.mockNames[idB] = params.nameB; }
+  net.autoWatch({ prefix: `${params.room}_`, exclude: [myId], opts: { audio: true, video: true } });
+  selfMedia.attach(net);
+  selfMedia.addEventListener('error', (e) => toast(e.detail.message, { tone: 'error', ms: 5000 }));
+  selfMedia.addEventListener('change', () => broadcastPresence(net, selfMedia));
+  const roster = createRoster({ net, room: params.room, container: people, self: selfMedia, selfName: crewName });
+
+  // ── 喇叭：組員預設關，現場好幾支手機同時出聲會干擾收音 ──
+  let soundOn = false;
+  speakerTool.addEventListener('click', async () => {
+    soundOn = !soundOn;
+    const ok = await Promise.all([monA.setAudio(soundOn), monB.setAudio(soundOn), roster.setAudio(soundOn)]);
+    if (soundOn && !ok.some(Boolean)) { soundOn = false; toast('瀏覽器擋住了聲音，請再按一次。', { tone: 'error' }); }
+    speakerTool.classList.toggle('off', !soundOn);
+    speakerTool.setAttribute('aria-pressed', String(soundOn));
+    speakerTool.setAttribute('aria-label', soundOn ? '喇叭（開）' : '喇叭（關）');
+    speakerTool.replaceChildren(iconSpeaker(soundOn));
+  });
+
+  // ── 演員的訊息 ──
+  const book = new ChatBook({ room: params.room, myRole: null, net });
+  const viewer = createChatViewer(book, { names: { a: params.nameA, b: params.nameB }, onClose: () => root.classList.remove('chat-open') });
+  root.append(viewer.root);
+  let unread = 0;
+  const badge = chatTool.querySelector('.tool-badge');
+  book.addEventListener('message', () => {
+    if (viewer.isOpen) return;
+    unread += 1;
+    badge.hidden = false;
+    badge.textContent = unread > 9 ? '9+' : String(unread);
+  });
+  chatTool.addEventListener('click', () => {
+    const open = viewer.toggle();
+    root.classList.toggle('chat-open', open);
+    if (open) { unread = 0; badge.hidden = true; }
+  });
+  const presenceTimer = setInterval(() => broadcastPresence(net, selfMedia), 8000);
   net.addEventListener('status', (e) => {
     const map = { connecting: ['連線中', 'wait'], online: ['已連線', 'ok'], reconnecting: ['重新連線中', 'warn'], offline: ['離線', 'bad'] };
     const [text, tone] = map[e.detail.state] || map.connecting;
@@ -102,16 +145,25 @@ function startCrew(app, params, crewName) {
     }));
     // 錄影中：組員也要知道，現場才會安靜
     const recording = d.rec?.s === 'recording';
+    const wasRolling = Object.values(recOf).some(Boolean);
     recOf[d.role] = recording;
     mon?.setRec(recording ? 'on' : 'off', recording ? '錄影中' : '');
-    root.classList.toggle('rolling', Object.values(recOf).some(Boolean));
+    const rolling = Object.values(recOf).some(Boolean);
+    root.classList.toggle('rolling', rolling);
+    // 開錄的瞬間：組員的麥克風自動關閉
+    if (rolling && !wasRolling && selfMedia.micOn) {
+      selfMedia.setMic(false);
+      toast('開錄了，你的麥克風已自動關閉');
+    }
   });
 
   (async () => {
     try {
       await net.start();
+      await net.publish(selfMedia.stream, { streamID: myId, label: `crew:${crewName}`, maxBitrate: PEER_VIDEO.maxBitrate });
       await net.watch(idA, { label: `crew:${crewName}` });
       await net.watch(idB, { label: `crew:${crewName}` });
+      broadcastPresence(net, selfMedia);
     } catch (err) {
       netChip.textContent = '連線失敗';
       netChip.dataset.tone = 'bad';
@@ -119,5 +171,12 @@ function startCrew(app, params, crewName) {
     }
   })();
 
-  return () => { monA.destroy(); monB.destroy(); net.close(); };
+  return () => {
+    clearInterval(presenceTimer);
+    roster.destroy();
+    selfMedia.stop();
+    monA.destroy();
+    monB.destroy();
+    net.close();
+  };
 }

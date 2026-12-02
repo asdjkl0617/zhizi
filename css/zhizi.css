@@ -432,6 +432,132 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .takes-empty { color: var(--sky-muted); padding: 20px 0; }
 .gate.ended .btn.ghost.wide { max-width: 360px; margin-top: 0; }
 
+/* ==========================================================================
+   Phase 3a：會議室（鏡頭、麥克風、參與者、訊息）
+   ========================================================================== */
+
+/* 參與者小畫面 */
+.tile { position: relative; margin: 0; background: var(--well); border-radius: 6px; overflow: hidden; aspect-ratio: 16 / 9; flex: 0 0 auto; }
+.tile video { width: 100%; height: 100%; object-fit: cover; }
+.tile figcaption {
+  position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px);
+  display: flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 5px;
+  background: rgba(21, 27, 36, 0.72); font-size: 13px; color: var(--text);
+}
+.tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-mic { color: var(--warn); display: inline-grid; }
+.tile-mic .icon svg { width: 15px; height: 15px; }
+.tile[data-state='waiting'] video, .tile[data-state='lost'] video { opacity: 0.35; }
+.tile.self { outline: 1px solid var(--hair); }
+
+/* 導演室：舞台右邊一欄參與者 */
+.director { grid-template-rows: auto 1fr auto; }
+.dir-body { min-height: 0; display: flex; }
+.dir-body .dir-stage { flex: 1 1 auto; min-width: 0; }
+.people { display: flex; gap: 10px; }
+.dir-body .people { flex-direction: column; width: 200px; padding: 16px 16px 16px 0; overflow-y: auto; }
+.dir-body .people .tile { width: 100%; }
+.people[hidden] { display: none; }
+
+/* 下方工具列：左邊鏡頭麥克風、中間智子、右邊喇叭和訊息 */
+.dir-foot { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 10px 20px calc(14px + var(--safe-bottom)); }
+.sophon-wrap { display: grid; justify-items: center; gap: 6px; }
+.tools { display: flex; gap: 12px; }
+.tools.left { justify-self: start; }
+.tools.right { justify-content: flex-end; justify-self: end; }
+.tool {
+  position: relative; width: 52px; height: 52px; border-radius: 50%; cursor: pointer;
+  display: grid; place-items: center; border: 1px solid var(--hair);
+  background: var(--line); color: var(--on-line);
+  transition: background-color 0.15s, transform 0.1s;
+}
+.tool:active { transform: scale(0.96); }
+.tool.off { background: var(--panel-2); color: var(--muted); }
+.tool.neutral { background: var(--panel-2); color: var(--text); }
+.tool.off:hover { background: #364254; }
+.tool-badge, .ctl-badge {
+  position: absolute; top: -2px; right: -2px; min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: 10px; background: var(--warn); color: #2A1C04; font-size: 12px; line-height: 20px; text-align: center;
+}
+
+/* 演員訊息的檢視面板（導演、組員） */
+.chat-viewer {
+  position: fixed; right: 0; top: 0; bottom: 0; width: min(380px, 100vw); z-index: 30;
+  display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--hair);
+  padding-top: var(--safe-top);
+}
+.chat-viewer header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--hair); }
+.chat-viewer h2 { font-size: 16px; }
+.chat-viewer-actions { display: flex; gap: 6px; }
+.chat-empty { color: var(--muted); padding: 20px 16px; margin: 0; }
+.director.chat-open .dir-body, .director.chat-open .dir-foot, .director.chat-open .dir-top { margin-right: min(380px, 100vw); }
+
+/* 訊息泡泡（共用） */
+.chat-list { list-style: none; margin: 0; padding: 14px 14px 18px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.msg { display: flex; flex-direction: column; align-items: flex-start; max-width: 82%; }
+.msg.mine { align-self: flex-end; align-items: flex-end; }
+.msg-row { display: flex; align-items: flex-end; gap: 6px; }
+.msg.mine .msg-row { flex-direction: row-reverse; }
+.bubble { padding: 8px 12px; border-radius: 16px; word-break: break-word; }
+.bubble-text { margin: 0; font-size: 16px; line-height: 1.5; }
+.msg-time { font-family: var(--num); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.msg-name { font-size: 13px; color: var(--muted); margin: 0 0 3px 4px; }
+.chat-viewer .bubble { background: var(--panel-2); }
+.chat-viewer .msg.from-b .bubble { background: #34507E; }
+
+/* 組員：手機上 舞台 / 參與者一排 / 工具列 */
+.crew { grid-template-rows: auto 1fr auto auto; }
+.crew > .people { padding: 8px 12px 0; overflow-x: auto; }
+.crew > .people .tile { width: 112px; }
+.crew-tools { display: flex; justify-content: center; gap: 16px; padding: 10px 12px calc(12px + var(--safe-bottom)); }
+.crew-tools .tool { width: 56px; height: 56px; }
+
+/* 演員端：導演、組員的小畫面在左上；錄影時隱藏 */
+.call-strip {
+  position: absolute; left: 12px; top: calc(14px + var(--safe-top)); z-index: 3;
+  display: flex; gap: 8px; max-width: calc(100% - 28vw - 44px); overflow-x: auto;
+}
+.call-strip .tile { width: 64px; aspect-ratio: 1; border-radius: 14px; background: var(--sky-panel); }
+.call-strip .tile figcaption { left: 3px; right: 3px; bottom: 3px; padding: 0 4px; font-size: 11px; justify-content: center; background: rgba(14, 26, 51, 0.7); color: var(--sky-text); }
+.call.focus .call-strip { display: none; }
+
+/* 收到訊息的通知（像手機推播） */
+.call-notice {
+  position: absolute; left: 12px; right: 12px; top: calc(12px + var(--safe-top)); z-index: 12;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  padding: 12px 16px; border-radius: 16px; border: 0; cursor: pointer;
+  background: rgba(19, 33, 67, 0.96); color: var(--sky-text); font: inherit; font-size: 15px;
+}
+.call-notice strong { font-weight: 500; }
+.call-notice span { color: var(--sky-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ctl { position: relative; }
+
+/* 演員的聊天室（SkyTalk） */
+.chat-screen {
+  position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
+  background: var(--sky); color: var(--sky-text); padding-top: var(--safe-top);
+}
+.chat-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--sky-panel); }
+.chat-head strong { font-weight: 500; font-size: 17px; }
+.chat-back { width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent; color: var(--sky-text); display: grid; place-items: center; cursor: pointer; }
+.chat-screen .bubble { background: #1C2D55; color: var(--sky-text); border-bottom-left-radius: 6px; }
+.chat-screen .msg.mine .bubble { background: var(--sky-blue); color: #fff; border-bottom-left-radius: 16px; border-bottom-right-radius: 6px; }
+.chat-screen .msg-time { color: var(--sky-muted); }
+.chat-compose { display: flex; align-items: flex-end; gap: 8px; padding: 8px 10px calc(10px + var(--safe-bottom)); background: var(--sky-panel); }
+.chat-input {
+  flex: 1; min-height: 44px; max-height: 120px; resize: none; padding: 10px 14px; border-radius: 22px;
+  border: 1px solid rgba(230, 236, 247, 0.15); background: var(--sky); color: var(--sky-text);
+  font: inherit; font-size: 16px; line-height: 1.4;
+}
+.chat-input:focus { outline: none; border-color: var(--star); }
+.chat-send { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--star); color: var(--on-star); display: grid; place-items: center; cursor: pointer; flex: 0 0 auto; }
+
+/* 錄影中，聊天室標題往右讓出紅點的位置 */
+.call[data-rec='on'] .chat-head { padding-left: 52px; }
+
+/* 錄影紅框要蓋在聊天室和素材面板上面，打字時也看得到 */
+.rec-mark { z-index: 40; }
+
 /* 減少動態效果 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

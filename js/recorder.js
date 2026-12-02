@@ -93,6 +93,9 @@ export class Recorder extends EventTarget {
     const realMime = mr.mimeType || mime || 'video/mp4';
     this.take = {
       id: meta.id,
+      // 導演那邊的鏡頭編號；同一鏡因為聲音中斷被自動分段時，每一段的 ref 都一樣
+      ref: meta.ref || meta.id,
+      part: meta.part || 1,
       name: meta.name,
       scene: meta.scene ?? '',
       takeNo: meta.takeNo ?? '',
@@ -208,6 +211,22 @@ export class Recorder extends EventTarget {
     this.canvas = canvas;
     draw();
     return new MediaStream([canvasTrack]);
+  }
+
+  /**
+   * 換掉錄影的畫面來源（相機被系統中斷、重新打開之後用）。
+   * 畫布管線會繼續以 24 格節奏錄，中間那段是最後一格的停格，檔案不會斷。
+   */
+  async setSource(videoTrack) {
+    if (!this.video || !videoTrack) return false;
+    this.video.srcObject = new MediaStream([videoTrack]);
+    try { await this.video.play(); } catch { /* 下一格再試 */ }
+    return true;
+  }
+
+  /** 錄影用的聲音軌是否還活著（被系統結束就要分段） */
+  get audioAlive() {
+    return !this.audioClone || this.audioClone.readyState === 'live';
   }
 
   /** 停止錄影，等所有片段寫完，回傳鏡頭資訊 */

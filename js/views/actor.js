@@ -1,8 +1,15 @@
-// 智子：演員端（SkyTalk 風格的視訊通話 + 本機錄影）
+// 智子：演員端（SkyTalk 風格的視訊通話 + 本機錄影 + 劇中訊息）
 //
 // 原則：螢幕不入鏡，只求演員好用。通話畫面上沒有任何說明文字或系統字樣，
 // 只有對方的臉、自己的小畫面；點一下螢幕才會出現控制列。
 // 錄影中：整個螢幕外圍一圈紅框，加上左上角的紅點，一眼就知道在錄。
+//
+// Phase 3a：
+// - 平常看得到導演、組員的小畫面，也聽得到他們
+// - 錄影時只專注在對方：其他人的畫面和聲音全部暫停（也省頻寬）
+// - 劇中訊息在智子裡面傳，頁面不會離開，相機和錄影不會停
+// - 萬一還是切到別的 App：回來時自動重新開相機，錄影不中斷（中間停格）；
+//   如果連聲音都被系統斷掉，就自動分成下一段檔案
 
 import { ROLE, STORE, CAPTURE, STATUS_INTERVAL_MS, streamIdOf } from '../config.js';
 import { acceptDirectorCommand } from '../links.js';
@@ -10,7 +17,10 @@ import { createNet } from '../net.js';
 import { openCamera, listDevices, describeMediaError, trackInfo, stopStream, keepScreenOn } from '../media.js';
 import { Recorder, takeFileBase } from '../recorder.js';
 import { listTakes, markInterrupted, freeSpaceMB, askPersist } from '../store.js';
+import { ChatBook } from '../chat.js';
+import { createRoster, iconChat } from '../meet.js';
 import { createTakesPanel, saveTake, memoryChunks } from './takes.js';
+import { createActorChat } from './chatview.js';
 import { el, mount, toast, storage, initial, isPhone, cleanText, cleanNumber, randomId } from '../util.js';
 
 export function renderActor(app, params, role) {
@@ -60,6 +70,7 @@ async function showGate(ctx) {
     stopStream(ctx.stream);
     try {
       ctx.stream = await openCamera({ videoDeviceId, audioDeviceId });
+      ctx.devices = { videoDeviceId, audioDeviceId };
       preview.srcObject = ctx.stream;
       preview.play().catch(() => {});
       await fillDevices(camSelect, micSelect, ctx.stream);
@@ -108,7 +119,8 @@ async function fillDevices(camSelect, micSelect, stream) {
 function showCall(ctx, remote) {
   const { params, role } = ctx;
   const myId = streamIdOf(params.room, role);
-  const partnerId = streamIdOf(params.room, role === ROLE.A ? ROLE.B : ROLE.A);
+  const partnerRole = role === ROLE.A ? ROLE.B : ROLE.A;
+  const partnerId = streamIdOf(params.room, partnerRole);
 
   const self = el('video', { class: 'call-self mirror', autoplay: true, playsinline: true, 'aria-label': '你的畫面' });
   self.muted = true;
@@ -125,21 +137,40 @@ function showCall(ctx, remote) {
   const camLost = el('button', { type: 'button', class: 'call-soundtap', hidden: true }, '相機中斷了，點一下重新開啟');
   // 錄影標示：外圍紅框 + 左上紅點（純圖形，沒有文字）
   const recMark = el('div', { class: 'rec-mark', role: 'img', 'aria-label': '錄影中' }, el('span', { class: 'rec-dot' }));
+  // 導演、組員的小畫面（錄影時隱藏）
+  const strip = el('div', { class: 'call-strip', 'aria-label': '導演和組員' });
+  // 收到訊息的通知（像手機推播）
+  const notice = el('button', { type: 'button', class: 'call-notice', hidden: true });
 
   // 控制列（點螢幕才出現）
   const micBtn = el('button', { type: 'button', class: 'ctl', 'aria-pressed': 'false', 'aria-label': '麥克風' }, iconMic());
   const flipBtn = el('button', { type: 'button', class: 'ctl', 'aria-label': '換鏡頭' }, iconFlip());
+  const chatBtn = el('button', { type: 'button', class: 'ctl', 'aria-label': '訊息' }, iconChat(), el('span', { class: 'ctl-badge', hidden: true }));
   const recBtn = el('button', { type: 'button', class: 'ctl rec', 'aria-pressed': 'false', 'aria-label': '自己錄影' }, iconRec());
   const takesBtn = el('button', { type: 'button', class: 'ctl', 'aria-label': '素材' }, iconFolder());
   const endBtn = el('button', { type: 'button', class: 'ctl end', 'aria-label': '掛斷' }, iconEnd());
-  const controls = el('div', { class: 'call-controls' }, micBtn, isPhone() ? flipBtn : null, recBtn, takesBtn, endBtn);
+  const controls = el('div', { class: 'call-controls' }, micBtn, isPhone() ? flipBtn : null, chatBtn, recBtn, takesBtn, endBtn);
 
   const takesPanel = createTakesPanel();
   ctx.takesPanel = takesPanel;
 
+  // ── 連線 ──
+  const net = createNet(params, `actor:${role}`);
+  if (net.mockNames) net.mockNames[partnerId] = ctx.partner;
+  ctx.net = net;
+  // 自動去看房間裡的其他人（導演、組員）；對方演員另外指定
+  net.autoWatch({ prefix: `${params.room}_`, exclude: [myId], opts: { audio: true, video: true } });
+
+  // ── 訊息 ──
+  const book = new ChatBook({ room: params.room, myRole: role, net });
+  const chat = createActorChat(book, { partner: ctx.partner, onClose: () => updateBadge() });
+
   const root = el('div', { class: 'call', dataset: { partner: 'waiting', rec: 'off' } },
-    remote, waiting, self, recMark, banner, soundTap, camLost, controls, takesPanel.root);
+    remote, waiting, strip, self, recMark, banner, notice, soundTap, camLost, controls, chat.root, takesPanel.root);
   mount(ctx.app, root);
+
+  const roster = createRoster({ net, room: params.room, container: strip });
+  roster.setAudio(true); // 演員平常聽得到導演和組員
 
   // ── 點螢幕顯示控制列，3 秒後自動收起 ──
   let hideTimer = null;
@@ -149,9 +180,35 @@ function showCall(ctx, remote) {
     hideTimer = setTimeout(() => root.classList.remove('show-controls'), 3000);
   };
   root.addEventListener('click', (e) => {
-    if (e.target.closest('button') || e.target.closest('.takes-panel')) return;
+    if (e.target.closest('button') || e.target.closest('.takes-panel') || e.target.closest('.chat-screen')) return;
     showControls();
   });
+
+  // ── 訊息：未讀數、通知 ──
+  let unread = 0;
+  let noticeTimer = null;
+  function updateBadge() {
+    if (chat.isOpen) unread = 0;
+    const badge = chatBtn.querySelector('.ctl-badge');
+    badge.hidden = unread === 0;
+    badge.textContent = unread > 9 ? '9+' : String(unread);
+  }
+  book.addEventListener('message', (e) => {
+    if (e.detail.mine || chat.isOpen) return;
+    unread += 1;
+    updateBadge();
+    notice.replaceChildren(el('strong', {}, ctx.partner), el('span', {}, e.detail.msg.text.split('\n')[0].slice(0, 60)));
+    notice.hidden = false;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { notice.hidden = true; }, 4000);
+  });
+  notice.addEventListener('click', () => { notice.hidden = true; openChat(); });
+  chatBtn.addEventListener('click', () => openChat());
+  function openChat() {
+    chat.open();
+    unread = 0;
+    updateBadge();
+  }
 
   // ── 防止螢幕關掉 ──
   const wake = keepScreenOn();
@@ -170,23 +227,20 @@ function showCall(ctx, remote) {
     .finally(refreshStorageInfo);
   askPersist();
 
-  // ── 連線 ──
-  const net = createNet(params, `actor:${role}`);
-  if (net.mockNames) net.mockNames[partnerId] = ctx.partner;
-  ctx.net = net;
-
   // ── 錄影器 ──
   const recorder = new Recorder();
   // 模擬模式下開放給自動測試使用（正式連線不會有）
-  if (params.mock) window.__zhiziActor = { net, recorder };
+  if (params.mock) window.__zhiziActor = { net, recorder, book, roster, recover: () => recover() };
   let recError = '';
   let lastScene = '';
   let localCount = 0;
+  let currentMeta = null; // 目前這一鏡（分段時沿用）
 
   recorder.addEventListener('state', (e) => {
     const on = e.detail.state === 'recording' || e.detail.state === 'stopping';
     root.dataset.rec = on ? 'on' : 'off';
     recBtn.setAttribute('aria-pressed', String(on));
+    setFocus(on);
     sendStatus();
   });
   recorder.addEventListener('error', (e) => {
@@ -199,7 +253,7 @@ function showCall(ctx, remote) {
     if (memory?.length) memoryChunks.set(take.id, memory);
     await refreshStorageInfo();
     sendStatus();
-    net.send({ t: 'rec', role, s: 'saved', id: take.id, bytes: take.bytes, dur: take.stoppedAt - take.startedAt });
+    net.send({ t: 'rec', role, s: 'saved', id: take.ref || take.id, bytes: take.bytes, dur: take.stoppedAt - take.startedAt });
     if (takesPanel.isOpen) takesPanel.refresh();
     // 電腦（房間的 Mac）停錄後自動下載；手機要到「素材」手動存，避免跳出分享選單打斷表演
     if (!isPhone()) {
@@ -207,14 +261,33 @@ function showCall(ctx, remote) {
     }
   });
 
+  // ── 錄影專注：只留對方，其他人的畫面和聲音暫停 ──
+  let focused = false;
+  function setFocus(on) {
+    if (on === focused) return;
+    focused = on;
+    root.classList.toggle('focus', on);
+    for (const sid of roster.peerIds()) {
+      if (on) net.pause(sid);
+      else net.resume(sid);
+    }
+  }
+  // 錄影中才加入的人，也馬上暫停
+  net.addEventListener('discovered', (e) => {
+    if (focused && e.detail.streamID !== partnerId) setTimeout(() => net.pause(e.detail.streamID), 0);
+  });
+
   async function startRecording(meta) {
-    if (recorder.state === 'recording' && recorder.take?.id === meta.id) return; // 重送的指令
+    if (recorder.state === 'recording' && recorder.take?.ref === meta.id) return; // 重送的指令
     if (recorder.state === 'recording') await recorder.stop();
     if (recorder.state !== 'idle') return;
     recError = '';
+    currentMeta = { ...meta, part: 1, startedAt: Date.now() };
     try {
       await recorder.start(ctx.stream, {
         id: meta.id,
+        ref: meta.id,
+        part: 1,
         scene: meta.scene,
         takeNo: meta.takeNo,
         role,
@@ -227,9 +300,32 @@ function showCall(ctx, remote) {
     }
   }
 
+  /** 聲音被系統中斷時：結束這一段，馬上用新的麥克風開下一段（同一鏡，檔名加 _2、_3） */
+  async function splitRecording() {
+    if (recorder.state !== 'recording' || !currentMeta) return;
+    const meta = currentMeta;
+    meta.part += 1;
+    await recorder.stop();
+    try {
+      await recorder.start(ctx.stream, {
+        id: `${meta.id}p${meta.part}`,
+        ref: meta.id,
+        part: meta.part,
+        scene: meta.scene,
+        takeNo: meta.takeNo,
+        role,
+        name: `${takeFileBase({ scene: meta.scene, takeNo: meta.takeNo, name: ctx.me })}_${meta.part}`,
+      });
+    } catch (err) {
+      recError = `分段後沒辦法繼續錄影：${err.message}`;
+      sendStatus();
+    }
+  }
+
   async function stopRecording(id) {
     if (recorder.state !== 'recording') return;
-    if (id && recorder.take?.id !== id) return; // 不是這一顆，不要亂停
+    if (id && recorder.take?.ref !== id) return; // 不是這一鏡，不要亂停
+    currentMeta = null;
     await recorder.stop();
   }
 
@@ -281,6 +377,9 @@ function showCall(ctx, remote) {
         reply({ s: recorder.state === 'idle' ? 'stopped' : recorder.state, id });
         break;
       }
+      case 'chat.clear':
+        book.clear(Date.now());
+        break;
       default:
         break;
     }
@@ -309,23 +408,20 @@ function showCall(ctx, remote) {
         .map((v) => (v.named ? cleanText(v.label, 24) : 'unknown')),
       rec: {
         s: recorder.state,
-        id: recorder.take?.id || '',
-        el: recorder.elapsed,
+        id: recorder.take?.ref || recorder.take?.id || '',
+        el: recorder.take ? Date.now() - (currentMeta?.startedAt || recorder.take.startedAt) : 0,
         n: takeCount,
         free: freeMB,
         err: cleanText(recError, 80),
         bg: document.visibilityState !== 'visible',
+        part: recorder.take?.part || 1,
       },
     });
   }
   const statusTimer = setInterval(sendStatus, STATUS_INTERVAL_MS);
   ctx.cleanup.push(() => clearInterval(statusTimer));
-  // 切到背景時馬上告訴導演（手機切到背景會停止相機）
-  const onVisibility = () => sendStatus();
-  document.addEventListener('visibilitychange', onVisibility);
-  ctx.cleanup.push(() => document.removeEventListener('visibilitychange', onVisibility));
 
-  // 錄影中關頁面要提醒
+  // ── 錄影中關頁面要提醒 ──
   const beforeUnload = (e) => { if (recorder.state !== 'idle') { e.preventDefault(); e.returnValue = ''; } };
   window.addEventListener('beforeunload', beforeUnload);
   ctx.cleanup.push(() => window.removeEventListener('beforeunload', beforeUnload));
@@ -376,11 +472,13 @@ function showCall(ctx, remote) {
     showControls();
   });
 
+  /** 重新開相機並換進通話和錄影（不中斷） */
   async function swapVideo(opts) {
     const oldTrack = ctx.stream?.getVideoTracks()[0];
     try {
+      const base = ctx.devices?.videoDeviceId && !opts.facingMode ? { deviceId: { exact: ctx.devices.videoDeviceId } } : opts;
       const fresh = await navigator.mediaDevices.getUserMedia({
-        video: { ...opts, width: { ideal: CAPTURE.width }, height: { ideal: CAPTURE.height }, frameRate: { ideal: CAPTURE.frameRate, max: 30 } },
+        video: { ...base, width: { ideal: CAPTURE.width }, height: { ideal: CAPTURE.height }, frameRate: { ideal: CAPTURE.frameRate, max: 30 } },
       });
       const newTrack = fresh.getVideoTracks()[0];
       watchTrack(newTrack);
@@ -391,25 +489,75 @@ function showCall(ctx, remote) {
       try { oldTrack?.stop(); } catch { /* 忽略 */ }
       self.srcObject = ctx.stream;
       self.play().catch(() => {});
+      if (recorder.state === 'recording') await recorder.setSource(newTrack);
       camLost.hidden = true;
       sendStatus();
+      return true;
     } catch (err) {
       toast(describeMediaError(err), { tone: 'error', ms: 5000 });
+      camLost.hidden = false;
+      return false;
     }
   }
 
-  // ── 相機被系統中斷（例如切到別的 App 再回來）──
+  /** 重新開麥克風並換進通話；錄影的聲音斷了就分段 */
+  async function swapAudio() {
+    const oldTrack = ctx.stream?.getAudioTracks()[0];
+    try {
+      const fresh = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: ctx.devices?.audioDeviceId ? { exact: ctx.devices.audioDeviceId } : undefined,
+          echoCancellation: true, noiseSuppression: false, autoGainControl: false,
+        },
+      });
+      const newTrack = fresh.getAudioTracks()[0];
+      newTrack.enabled = oldTrack ? oldTrack.enabled : true;
+      if (oldTrack) await net.replaceTrack(oldTrack, newTrack);
+      if (oldTrack && ctx.stream.getTracks().includes(oldTrack)) ctx.stream.removeTrack(oldTrack);
+      if (!ctx.stream.getTracks().includes(newTrack)) ctx.stream.addTrack(newTrack);
+      try { oldTrack?.stop(); } catch { /* 忽略 */ }
+      if (recorder.state === 'recording' && !recorder.audioAlive) await splitRecording();
+      return true;
+    } catch (err) {
+      toast(describeMediaError(err), { tone: 'error', ms: 5000 });
+      return false;
+    }
+  }
+
+  // ── 相機被系統中斷（例如切到別的 App）──
+  // 錄影不停：畫布會停在最後一格，等回到智子時自動重新開相機
   function watchTrack(track) {
     track?.addEventListener('ended', () => {
-      camLost.hidden = false;
-      if (recorder.state === 'recording') {
-        recError = '相機中斷了，錄影已停止';
-        stopRecording().finally(sendStatus);
-      }
+      if (document.visibilityState === 'visible') recover();
     });
   }
   watchTrack(ctx.stream.getVideoTracks()[0]);
   camLost.addEventListener('click', () => swapVideo({ facingMode: facing }));
+
+  let recovering = false;
+  async function recover() {
+    if (recovering) return;
+    recovering = true;
+    try {
+      const dead = (t) => !t || t.readyState === 'ended' || t.muted;
+      const v = ctx.stream?.getVideoTracks()[0];
+      const a = ctx.stream?.getAudioTracks()[0];
+      let fixed = false;
+      if (dead(v)) fixed = (await swapVideo({ facingMode: facing })) || fixed;
+      if (dead(a) || (recorder.state === 'recording' && !recorder.audioAlive)) fixed = (await swapAudio()) || fixed;
+      if (fixed) toast('相機和麥克風已重新開啟');
+      sendStatus();
+    } finally {
+      recovering = false;
+    }
+  }
+  // 切回智子：等系統把相機還回來（約 1 秒），還是不行就自己重開
+  const onVisibility = () => {
+    sendStatus();
+    if (document.visibilityState === 'visible') setTimeout(recover, 1200);
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  ctx.cleanup.push(() => document.removeEventListener('visibilitychange', onVisibility));
 
   // ── 掛斷（按兩次，避免誤觸）──
   let armed = false;
@@ -428,7 +576,7 @@ function showCall(ctx, remote) {
     showEnded(ctx);
   });
 
-  ctx.cleanup.push(() => { net.close(); stopStream(ctx.stream); });
+  ctx.cleanup.push(() => { roster.destroy(); net.close(); stopStream(ctx.stream); });
 
   // ── 開始連線 ──
   (async () => {

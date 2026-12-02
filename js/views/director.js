@@ -3,6 +3,9 @@
 // 監看兩位演員的畫面與聲音、設定場次鏡次、按下「智子」遠端開錄與停錄。
 // 開錄後智子那個點會展開成一圈紅線，包住兩個畫面。
 // 每台演員機都要回報「我真的在錄」，沒有回報的會在畫面上警告。
+//
+// Phase 3a：導演也有鏡頭和麥克風（預設關），看得到組員、組員也看得到導演；
+// 開錄時導演的麥克風自動關閉；可以看演員互傳的訊息、清空訊息。
 
 import { ROLE, REC_ACK, streamIdOf } from '../config.js';
 import { buildLinks, makeDirectorCommand } from '../links.js';
@@ -10,6 +13,9 @@ import { createNet } from '../net.js';
 import { formatElapsed, formatBytes } from '../recorder.js';
 import { el, mount, toast, clock, copyText, cleanText, cleanNumber, randomId, storage } from '../util.js';
 import { createMonitor, describeStatus } from './monitor.js';
+import { SelfMedia, PEER_VIDEO, createRoster, createMediaButtons, broadcastPresence, iconSpeaker, iconChat } from '../meet.js';
+import { ChatBook } from '../chat.js';
+import { createChatViewer } from './chatview.js';
 
 export function renderDirector(app, params) {
   document.body.dataset.theme = 'sophon';
@@ -39,7 +45,6 @@ export function renderDirector(app, params) {
   const tc = el('span', { class: 'tc', 'aria-live': 'off' }, clock());
   const netChip = el('span', { class: 'chip', dataset: { tone: 'wait' } }, '連線中');
   const watchers = el('span', { class: 'watchers' }, '');
-  const soundButton = el('button', { type: 'button', class: 'btn', 'aria-pressed': 'false' }, '開啟聲音');
   const linksButton = el('button', { type: 'button', class: 'btn ghost' }, '邀請連結');
 
   const top = el('header', { class: 'dir-top' },
@@ -49,37 +54,86 @@ export function renderDirector(app, params) {
       el('label', { class: 'slate' }, el('span', {}, '鏡'), takeInput),
       tc,
     ),
-    el('div', { class: 'dir-right' }, watchers, soundButton, linksButton),
+    el('div', { class: 'dir-right' }, watchers, linksButton),
   );
 
   // ── 智子：開錄／停錄 ──
   const sophon = el('button', { type: 'button', class: 'sophon', 'aria-label': '開始錄影' }, el('span', { class: 'sophon-core', 'aria-hidden': 'true' }));
   const sophonHint = el('p', { class: 'sophon-hint', role: 'status' }, '');
 
+  // ── 自己的鏡頭、麥克風（預設關）──
+  const myId = streamIdOf(params.room, ROLE.DIRECTOR);
+  const selfMedia = new SelfMedia({ name: '導演' });
+  const { mic: micTool, cam: camTool } = createMediaButtons(selfMedia);
+  const speakerTool = el('button', { type: 'button', class: 'tool off', 'aria-pressed': 'false', 'aria-label': '喇叭（關）' }, iconSpeaker(false));
+  const chatTool = el('button', { type: 'button', class: 'tool neutral', 'aria-label': '演員的訊息' }, iconChat(), el('span', { class: 'tool-badge', hidden: true }));
+
+  const people = el('div', { class: 'people', 'aria-label': '導演和組員' });
   const stage = el('section', { class: 'dir-stage' }, monA.root, monB.root);
   const whoList = el('ul', { class: 'who-list' });
   const linksSheet = buildLinksSheet(params, whoList);
-  const root = el('div', { class: 'director' }, top, stage, el('footer', { class: 'dir-foot' }, sophon, sophonHint), linksSheet);
+  const foot = el('footer', { class: 'dir-foot' },
+    el('div', { class: 'tools left' }, micTool, camTool),
+    el('div', { class: 'sophon-wrap' }, sophon, sophonHint),
+    el('div', { class: 'tools right' }, speakerTool, chatTool),
+  );
+  const root = el('div', { class: 'director' }, top, el('div', { class: 'dir-body' }, stage, people), foot, linksSheet);
   mount(app, root);
-
-  // ── 聲音 ──
-  let soundOn = false;
-  soundButton.addEventListener('click', async () => {
-    soundOn = !soundOn;
-    const results = await Promise.all([monA.setAudio(soundOn), monB.setAudio(soundOn)]);
-    if (soundOn && !results.some(Boolean)) {
-      soundOn = false;
-      toast('瀏覽器擋住了聲音，請再按一次。', { tone: 'error' });
-    }
-    soundButton.textContent = soundOn ? '關閉聲音' : '開啟聲音';
-    soundButton.setAttribute('aria-pressed', String(soundOn));
-  });
 
   linksButton.addEventListener('click', () => { linksSheet.hidden = !linksSheet.hidden; });
 
   // ── 連線 ──
   const net = createNet(params, 'director');
   if (net.mockNames) { net.mockNames[idA] = params.nameA; net.mockNames[idB] = params.nameB; }
+  // 自動去看房間裡的其他人（組員）；兩位演員另外指定
+  net.autoWatch({ prefix: `${params.room}_`, exclude: [myId], opts: { audio: true, video: true } });
+  selfMedia.attach(net);
+  selfMedia.addEventListener('error', (e) => toast(e.detail.message, { tone: 'error', ms: 5000 }));
+  selfMedia.addEventListener('change', () => broadcastPresence(net, selfMedia));
+  const roster = createRoster({ net, room: params.room, container: people, self: selfMedia, selfName: '導演' });
+
+  // ── 喇叭：演員和組員的聲音一起開關 ──
+  let soundOn = false;
+  speakerTool.addEventListener('click', async () => {
+    soundOn = !soundOn;
+    const results = await Promise.all([monA.setAudio(soundOn), monB.setAudio(soundOn), roster.setAudio(soundOn)]);
+    if (soundOn && !results.some(Boolean)) {
+      soundOn = false;
+      toast('瀏覽器擋住了聲音，請再按一次。', { tone: 'error' });
+    }
+    speakerTool.classList.toggle('off', !soundOn);
+    speakerTool.setAttribute('aria-pressed', String(soundOn));
+    speakerTool.setAttribute('aria-label', soundOn ? '喇叭（開）' : '喇叭（關）');
+    speakerTool.replaceChildren(iconSpeaker(soundOn));
+  });
+
+  // ── 演員的訊息 ──
+  const book = new ChatBook({ room: params.room, myRole: null, net });
+  const viewer = createChatViewer(book, {
+    names: { a: params.nameA, b: params.nameB },
+    canClear: true,
+    onClear: () => {
+      for (const role of roles) net.send(makeDirectorCommand(params.key, 'chat.clear'), { streamID: sidOf[role] });
+      toast('已請兩位演員清空訊息');
+    },
+    onClose: () => root.classList.remove('chat-open'),
+  });
+  root.append(viewer.root);
+  let unread = 0;
+  const badge = chatTool.querySelector('.tool-badge');
+  book.addEventListener('message', () => {
+    if (viewer.isOpen) return;
+    unread += 1;
+    badge.hidden = false;
+    badge.textContent = unread > 9 ? '9+' : String(unread);
+  });
+  chatTool.addEventListener('click', () => {
+    const open = viewer.toggle();
+    root.classList.toggle('chat-open', open);
+    if (open) { unread = 0; badge.hidden = true; }
+  });
+  // 定期告訴大家自己的鏡頭、麥克風狀態（新加入的人才知道）
+  const presenceTimer = setInterval(() => broadcastPresence(net, selfMedia), 8000);
   const viewersOf = {}; // 每位演員回報的組員人數
   const whoOf = {}; // 每位演員回報「誰在看我」
   const actorRec = {}; // 每位演員回報的錄影狀態 { s, id, el, n, free, err, bg, at }
@@ -144,6 +198,11 @@ export function renderDirector(app, params) {
 
   function startRoll() {
     saveSlate();
+    // 開錄時導演的麥克風自動關閉，避免聲音傳到演員那邊
+    if (selfMedia.micOn) {
+      selfMedia.setMic(false);
+      toast('開錄了，你的麥克風已自動關閉');
+    }
     const take = { id: randomId(12), scene: cleanText(sceneInput.value, 6) || '1', takeNo: cleanNumber(takeInput.value, 1, 999) || 1 };
     roll = { ...take, startedAt: Date.now(), phase: 'starting', confirmed: {}, failed: {} };
     root.classList.add('rolling');
@@ -281,8 +340,10 @@ export function renderDirector(app, params) {
   (async () => {
     try {
       await net.start();
+      await net.publish(selfMedia.stream, { streamID: myId, label: 'director', maxBitrate: PEER_VIDEO.maxBitrate });
       await net.watch(idA, { audio: true, video: true, label: 'director' });
       await net.watch(idB, { audio: true, video: true, label: 'director' });
+      broadcastPresence(net, selfMedia);
     } catch (err) {
       netChip.textContent = '連線失敗';
       netChip.dataset.tone = 'bad';
@@ -297,6 +358,9 @@ export function renderDirector(app, params) {
   return () => {
     clearInterval(uiTimer);
     clearInterval(loop);
+    clearInterval(presenceTimer);
+    roster.destroy();
+    selfMedia.stop();
     window.removeEventListener('beforeunload', beforeUnload);
     monA.destroy();
     monB.destroy();
