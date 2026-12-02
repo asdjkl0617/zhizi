@@ -168,6 +168,7 @@ function showCall(ctx, remote) {
   const book = new ChatBook({ room: params.room, myRole: role, net });
   const chat = createActorChat(book, {
     partner: ctx.partner,
+    names: { a: params.nameA, b: params.nameB },
     onOpenChange: (open) => {
       root.classList.toggle('chatting', open);
       if (open) { unread = 0; root.classList.remove('show-controls'); }

@@ -1,8 +1,8 @@
-// 智子：場次與邀請連結
+// 智子：拍攝房間與邀請連結
 //
 // 所有連線資訊都放在網址 # 後面（hash），這部分不會送到網站伺服器。
 // 連結格式：
-//   導演 #/d?r=房間&p=密碼&k=導演金鑰&s=場次名稱&na=戶外演員&nb=房間演員
+//   導演 #/d?r=房間&p=密碼&k=導演金鑰&s=房間名稱&na=戶外演員&nb=房間演員
 //   演員 #/a 或 #/b?r=房間&p=密碼&h=導演金鑰的雜湊&s=...&na=...&nb=...
 //   組員 #/c?r=房間&p=密碼&s=...&na=...&nb=...
 // 演員只拿到導演金鑰的雜湊，用來驗證「這個指令真的來自導演」；組員什麼都拿不到，所以只能看。
@@ -10,11 +10,11 @@
 import { ROLE, STORE } from './config.js';
 import { randomId, sha256Hex, storage, cleanText } from './util.js';
 
-/** 建立新場次 */
+/** 建立新的拍攝房間 */
 export async function createSession({ name, nameA, nameB }) {
   const session = {
     id: randomId(8),
-    name: cleanText(name, 40) || '未命名場次',
+    name: cleanText(name, 40) || '未命名的拍攝房間',
     nameA: cleanText(nameA, 12) || '戶外',
     nameB: cleanText(nameB, 12) || '房間',
     // 亂數長度：房間 12 碼（約 60 位元）、密碼 20 碼（約 100 位元）、導演金鑰 24 碼（約 120 位元）
@@ -31,7 +31,7 @@ export async function createSession({ name, nameA, nameB }) {
   return session;
 }
 
-/** 這台電腦建立過的場次（新的在前） */
+/** 這台電腦建立過的拍攝房間（新的在前） */
 export function listSessions() {
   const list = storage.get(STORE.sessions, []);
   return Array.isArray(list) ? list : [];
@@ -94,7 +94,7 @@ export function parseRoute(hash = location.hash) {
     return { view: role, params, error: '這條演員連結不完整。請跟導演重新要一次連結。' };
   }
   if (role === ROLE.DIRECTOR && (params.key.length < 16 || params.key.length > 64)) {
-    return { view: role, params, error: '這條導演連結少了導演金鑰，請從建立場次的電腦重新開啟。' };
+    return { view: role, params, error: '這條導演連結少了導演金鑰，請從建立拍攝房間的電腦重新開啟。' };
   }
   return { view: role, params };
 }

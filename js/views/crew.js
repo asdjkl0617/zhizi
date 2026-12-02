@@ -67,7 +67,7 @@ function startCrew(app, params, crewName) {
     });
   }
 
-  // 這支裝置在這個場次的固定編號（重新整理也一樣，別人才不會看到兩個你）
+  // 這支裝置在這個拍攝房間的固定編號（重新整理也一樣，別人才不會看到兩個你）
   const idKey = `zhizi.crewId.${params.room}`;
   let crewCode = storage.get(idKey, '');
   if (!/^[a-z0-9]{6}$/.test(crewCode)) { crewCode = randomId(6); storage.set(idKey, crewCode); }

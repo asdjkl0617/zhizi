@@ -6,15 +6,19 @@
 import { el } from '../util.js';
 import { msgTime } from '../chat.js';
 
-/** 一則訊息泡泡 */
-function bubble(msg, { mine, showName, names }) {
+/**
+ * 一則訊息泡泡
+ * nameInside：名字寫在泡泡裡的第一行（像通訊軟體的群組），用在演員的透明聊天
+ */
+function bubble(msg, { mine, showName, names, nameInside = false }) {
   const lines = msg.text.split('\n');
   const text = el('p', { class: 'bubble-text' });
   lines.forEach((line, i) => { if (i) text.append(el('br')); text.append(line); });
+  const name = showName ? el('span', { class: 'msg-name' }, names[msg.from] || '') : null;
   return el('li', { class: `msg${mine ? ' mine' : ''} from-${msg.from}` },
-    showName ? el('span', { class: 'msg-name' }, names[msg.from]) : null,
+    nameInside ? null : name,
     el('div', { class: 'msg-row' },
-      el('div', { class: 'bubble' }, text),
+      el('div', { class: 'bubble' }, nameInside ? name : null, text),
       el('time', { class: 'msg-time', datetime: new Date(msg.ts).toISOString() }, msgTime(msg.ts)),
     ),
   );
@@ -25,9 +29,9 @@ function bubble(msg, { mine, showName, names }) {
  * - 收合時：新訊息從畫面下方浮出，6 秒後淡出
  * - 展開時：顯示最近的訊息和輸入列；輸入列會跟著手機鍵盤往上移
  * @param {ChatBook} book
- * @param {{ partner: string, onOpenChange?: Function }} o
+ * @param {{ partner: string, names: {a: string, b: string}, onOpenChange?: Function }} o
  */
-export function createActorChat(book, { partner, onOpenChange }) {
+export function createActorChat(book, { partner, names, onOpenChange }) {
   const feed = el('ol', { class: 'float-feed', 'aria-live': 'polite', 'aria-label': `和${partner}的訊息` });
   const input = el('textarea', { class: 'float-input', rows: 1, maxlength: 500, 'aria-label': `傳訊息給${partner}`, enterkeyhint: 'send' });
   const send = el('button', { type: 'button', class: 'float-send', 'aria-label': '傳送' }, sendIcon());
@@ -35,12 +39,12 @@ export function createActorChat(book, { partner, onOpenChange }) {
   const compose = el('div', { class: 'float-compose' }, close, input, send);
   const root = el('section', { class: 'float-chat' }, feed, compose);
 
-  const names = { a: '', b: '' };
   const FADE_MS = 6000;
   let open = false;
 
   const item = (msg, mine, fresh) => {
-    const li = bubble(msg, { mine, showName: false, names });
+    // 每則訊息都寫上傳訊人的名字，像真的通訊軟體
+    const li = bubble(msg, { mine, showName: true, names, nameInside: true });
     if (fresh && !open) {
       // 收合時：浮出、6 秒後淡出、再移除
       li.classList.add('fresh');

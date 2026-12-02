@@ -1,4 +1,4 @@
-// 智子：首頁（導演建立場次、拿邀請連結）
+// 智子：首頁（導演建立拍攝房間、拿邀請連結）
 
 import { ROLE, APP } from '../config.js';
 import { createSession, listSessions, getSession, deleteSession, buildLinks } from '../links.js';
@@ -18,14 +18,13 @@ export function renderHome(app, { sessionId } = {}) {
   ));
 }
 
-/** 建立新場次的表單 */
+/** 建立新拍攝房間的表單 */
 function createPanel() {
-  const today = new Date();
-  const defaultName = `《A0000》${today.getMonth() + 1}/${today.getDate()}`;
+  const defaultName = '《A0000》';
   const nameInput = el('input', { id: 'f-name', type: 'text', value: defaultName, maxlength: 40, autocomplete: 'off' });
   const aInput = el('input', { id: 'f-a', type: 'text', placeholder: '慧琪', maxlength: 12, autocomplete: 'off' });
   const bInput = el('input', { id: 'f-b', type: 'text', placeholder: '小青', maxlength: 12, autocomplete: 'off' });
-  const button = el('button', { type: 'button', class: 'btn primary' }, '建立場次');
+  const button = el('button', { type: 'button', class: 'btn primary' }, '建立拍攝房間');
 
   const submit = async () => {
     button.disabled = true;
@@ -40,7 +39,7 @@ function createPanel() {
     } catch (err) {
       toast(`建立失敗：${err.message}`, { tone: 'error' });
       button.disabled = false;
-      button.textContent = '建立場次';
+      button.textContent = '建立拍攝房間';
     }
   };
   button.addEventListener('click', submit);
@@ -50,8 +49,8 @@ function createPanel() {
   }
 
   return el('section', { class: 'panel create' },
-    el('h2', {}, '新的場次'),
-    el('label', { class: 'field', for: 'f-name' }, el('span', {}, '場次名稱'), nameInput),
+    el('h2', {}, '新的拍攝房間'),
+    el('label', { class: 'field', for: 'f-name' }, el('span', {}, '房間名稱'), nameInput),
     el('div', { class: 'field-row' },
       el('label', { class: 'field', for: 'f-a' }, el('span', {}, '戶外演員（手機）'), aInput),
       el('label', { class: 'field', for: 'f-b' }, el('span', {}, '房間演員（Mac）'), bInput),
@@ -60,7 +59,7 @@ function createPanel() {
   );
 }
 
-/** 場次建好之後：四條連結 */
+/** 拍攝房間建好之後：四條連結 */
 function sessionPanel(session) {
   const links = buildLinks(session);
   const rows = [
@@ -75,7 +74,7 @@ function sessionPanel(session) {
       el('a', { class: 'btn primary', href: links[ROLE.DIRECTOR] }, '進入導演室'),
     ),
     el('ul', { class: 'link-list' }, rows.map(linkRow)),
-    el('a', { class: 'btn ghost', href: '#/' }, '建立另一個場次'),
+    el('a', { class: 'btn ghost', href: '#/' }, '建立另一個拍攝房間'),
   );
 }
 
@@ -120,12 +119,12 @@ function makeQr(text) {
   }
 }
 
-/** 這台電腦建立過的場次 */
+/** 這台電腦建立過的拍攝房間 */
 function sessionList(currentId) {
   const list = listSessions();
   if (!list.length) return null;
   return el('section', { class: 'panel history' },
-    el('h2', {}, '這台電腦建立過的場次'),
+    el('h2', {}, '這台電腦建立過的拍攝房間'),
     el('ul', { class: 'session-list' }, list.map((s) => sessionRow(s, s.id === currentId))),
   );
 }
@@ -145,7 +144,7 @@ function sessionRow(s, current) {
     }
     clearTimeout(timer);
     deleteSession(s.id);
-    toast('場次已刪除');
+    toast('拍攝房間已刪除');
     if (current) location.hash = '#/';
     else renderHome(document.getElementById('app'), { sessionId: new URLSearchParams(location.hash.split('?')[1] || '').get('s') });
   });

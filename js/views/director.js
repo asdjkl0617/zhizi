@@ -1,6 +1,6 @@
 // 智子：導演室
 //
-// 監看兩位演員的畫面與聲音、設定場次鏡次、按下「智子」遠端開錄與停錄。
+// 監看兩位演員的畫面與聲音、設定場和鏡、按下「智子」遠端開錄與停錄。
 // 開錄後智子那個點會展開成一圈紅線，包住兩個畫面。
 // 每台演員機都要回報「我真的在錄」，沒有回報的會在畫面上警告。
 //
@@ -34,10 +34,10 @@ export function renderDirector(app, params) {
   const monitors = { [idA]: monA, [idB]: monB };
   const monOf = { [ROLE.A]: monA, [ROLE.B]: monB };
 
-  // ── 場次與鏡次（每個場次各自記住）──
+  // ── 場和鏡（每個拍攝房間各自記住）──
   const slateKey = `zhizi.slate.${params.room}`;
   const savedSlate = storage.get(slateKey, { scene: '1', takeNo: 1 });
-  const sceneInput = el('input', { class: 'slate-in', type: 'text', inputmode: 'text', maxlength: 6, value: savedSlate.scene, 'aria-label': '場次', autocomplete: 'off' });
+  const sceneInput = el('input', { class: 'slate-in', type: 'text', inputmode: 'text', maxlength: 6, value: savedSlate.scene, 'aria-label': '場', autocomplete: 'off' });
   const takeInput = el('input', { class: 'slate-in', type: 'number', min: 1, max: 999, value: savedSlate.takeNo, 'aria-label': '鏡次' });
   const saveSlate = () => storage.set(slateKey, { scene: cleanText(sceneInput.value, 6) || '1', takeNo: cleanNumber(takeInput.value, 1, 999) || 1 });
   sceneInput.addEventListener('change', saveSlate);
@@ -52,7 +52,7 @@ export function renderDirector(app, params) {
   const settingsButton = el('button', { type: 'button', class: 'btn ghost' }, '錄影設定');
 
   const top = el('header', { class: 'dir-top' },
-    el('div', { class: 'dir-title' }, el('strong', {}, params.name || '未命名場次'), netChip),
+    el('div', { class: 'dir-title' }, el('strong', {}, params.name || '未命名的拍攝房間'), netChip),
     el('div', { class: 'dir-center' },
       el('label', { class: 'slate' }, el('span', {}, '場'), sceneInput),
       el('label', { class: 'slate' }, el('span', {}, '鏡'), takeInput),
@@ -450,7 +450,7 @@ export function renderDirector(app, params) {
     watchers.dataset.alert = unknown ? '1' : '';
     if (unknown && !alerted) {
       alerted = true;
-      toast('有不明的裝置在看畫面。打開「邀請連結」查看，必要時建立新場次。', { tone: 'error', ms: 8000 });
+      toast('有不明的裝置在看畫面。打開「邀請連結」查看，必要時建立新的拍攝房間。', { tone: 'error', ms: 8000 });
     }
   }
 

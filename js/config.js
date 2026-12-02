@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.4.1', // 自動更新、電腦版聊天寬度
+  version: '0.4.2', // 拍攝房間改名、訊息顯示名字
 };
 
 // VDO.Ninja 連線設定

@@ -540,6 +540,9 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .float-feed .bubble { background: rgba(14, 26, 51, 0.74); color: #fff; border-bottom-left-radius: 6px; }
 .float-feed .msg.mine .bubble { background: rgba(59, 99, 181, 0.9); border-bottom-left-radius: 16px; border-bottom-right-radius: 6px; }
 .float-feed .msg-time { color: rgba(255, 255, 255, 0.75); }
+/* 名字寫在泡泡第一行：對方用淺藍、自己用星點黃 */
+.float-feed .bubble .msg-name { display: block; margin: 0 0 2px; font-size: 13px; font-weight: 500; color: #A9C4F2; }
+.float-feed .msg.mine .bubble .msg-name { color: #F2CF6B; }
 .float-feed .msg.fresh { animation: float-in 0.25s ease-out; }
 .float-feed .msg.fade { opacity: 0; transition: opacity 0.6s; }
 @keyframes float-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
