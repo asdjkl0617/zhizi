@@ -8,18 +8,20 @@
 // 演員只拿到導演金鑰的雜湊，用來驗證「這個指令真的來自導演」；組員什麼都拿不到，所以只能看。
 
 import { ROLE, STORE } from './config.js';
-import { randomId, sha256Hex, storage } from './util.js';
+import { randomId, sha256Hex, storage, cleanText } from './util.js';
 
 /** 建立新場次 */
 export async function createSession({ name, nameA, nameB }) {
   const session = {
     id: randomId(8),
-    name: (name || '').trim() || '未命名場次',
-    nameA: (nameA || '').trim() || '戶外',
-    nameB: (nameB || '').trim() || '房間',
-    room: `zhizi_${randomId(10)}`,
-    password: randomId(14),
-    key: randomId(20),
+    name: cleanText(name, 40) || '未命名場次',
+    nameA: cleanText(nameA, 12) || '戶外',
+    nameB: cleanText(nameB, 12) || '房間',
+    // 亂數長度：房間 12 碼（約 60 位元）、密碼 20 碼（約 100 位元）、導演金鑰 24 碼（約 120 位元）
+    // 字元集 32 種，每碼 5 位元；以現在的運算能力不可能用猜的猜中
+    room: `zhizi_${randomId(12)}`,
+    password: randomId(20),
+    key: randomId(24),
     created: Date.now(),
   };
   session.keyHash = (await sha256Hex(session.key)).slice(0, 24);
@@ -77,20 +79,47 @@ export function parseRoute(hash = location.hash) {
     password: q.get('p') || '',
     key: q.get('k') || '',
     keyHash: q.get('h') || '',
-    name: q.get('s') || '',
-    nameA: q.get('na') || '戶外',
-    nameB: q.get('nb') || '房間',
+    // 網址可能被亂改，名字一律清理並限制長度
+    name: cleanText(q.get('s'), 40),
+    nameA: cleanText(q.get('na'), 12) || '戶外',
+    nameB: cleanText(q.get('nb'), 12) || '房間',
     mock: q.get('mock') === '1',
     debug: q.get('debug') === '1',
   };
   // 房間代碼只能是英數字和底線，避免被亂改的網址
-  if (!/^[A-Za-z0-9_]{6,64}$/.test(params.room) || params.password.length < 6) {
+  if (!/^[A-Za-z0-9_]{6,64}$/.test(params.room) || params.password.length < 12 || params.password.length > 64) {
     return { view: role, params, error: '這條連結不完整。請跟導演重新要一次連結。' };
   }
-  if (role === ROLE.DIRECTOR && params.key.length < 10) {
+  if ((role === ROLE.A || role === ROLE.B) && !/^[0-9a-f]{24}$/.test(params.keyHash)) {
+    return { view: role, params, error: '這條演員連結不完整。請跟導演重新要一次連結。' };
+  }
+  if (role === ROLE.DIRECTOR && (params.key.length < 16 || params.key.length > 64)) {
     return { view: role, params, error: '這條導演連結少了導演金鑰，請從建立場次的電腦重新開啟。' };
   }
   return { view: role, params };
+}
+
+/**
+ * 演員端：判斷一個指令能不能執行。
+ * 1. 導演金鑰的雜湊要對
+ * 2. 指令時間要在前後兩分鐘內（各裝置時鐘有些微誤差）
+ * 3. 同一個指令編號（n）只接受一次，防止有人把舊指令重送
+ */
+const COMMAND_WINDOW_MS = 2 * 60 * 1000;
+export async function acceptDirectorCommand(cmd, keyHash, seenNonces) {
+  if (typeof cmd.c !== 'string' || typeof cmd.n !== 'string' || cmd.n.length < 8 || cmd.n.length > 40) return false;
+  const at = Number(cmd.at);
+  if (!Number.isFinite(at) || Math.abs(Date.now() - at) > COMMAND_WINDOW_MS) return false;
+  if (seenNonces.has(cmd.n)) return false;
+  if (!(await verifyDirectorKey(cmd.k, keyHash))) return false;
+  seenNonces.add(cmd.n);
+  if (seenNonces.size > 500) seenNonces.delete(seenNonces.values().next().value);
+  return true;
+}
+
+/** 導演端：組出一個指令 */
+export function makeDirectorCommand(key, c, extra = {}) {
+  return { t: 'cmd', c, k: key, at: Date.now(), n: randomId(16), ...extra };
 }
 
 /** 驗證導演金鑰（演員端用） */

@@ -12,12 +12,21 @@ import { renderActor } from './views/actor.js';
 const app = document.getElementById('app');
 let cleanup = null;
 
+/** 智子是不是被別的網站用 iframe 包起來（點擊劫持） */
+function isFramed() {
+  try { return window.top !== window.self; } catch { return true; }
+}
+
 function route() {
   try { cleanup?.(); } catch { /* 上一個畫面已經清掉 */ }
   cleanup = null;
 
   const { view, params, error } = parseRoute();
   if (error) return renderError(error);
+  // 被別的網站包在框架裡時，不開相機、不連線（模擬模式除外，給本機測試用）
+  if (isFramed() && !params.mock && view !== 'home') {
+    return renderError('智子不能在其他網頁裡面開啟。請直接用瀏覽器打開導演給的連結。');
+  }
 
   try {
     switch (view) {

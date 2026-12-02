@@ -2,7 +2,7 @@
 
 import { ROLE, STORE, streamIdOf } from '../config.js';
 import { createNet } from '../net.js';
-import { el, mount, toast, storage } from '../util.js';
+import { el, mount, toast, storage, cleanText, cleanNumber } from '../util.js';
 import { createMonitor, describeStatus } from './monitor.js';
 
 export function renderCrew(app, params) {
@@ -18,7 +18,7 @@ function askName(app, params) {
   const input = el('input', { id: 'crew-name', type: 'text', maxlength: 10, autocomplete: 'off', placeholder: '例如：收音' });
   const go = el('button', { type: 'button', class: 'btn primary wide' }, '開始監看');
   const submit = () => {
-    const name = input.value.trim();
+    const name = cleanText(input.value, 10);
     if (!name) { input.focus(); toast('先填一下你的名字或職位', { tone: 'error' }); return; }
     storage.set(STORE.crewName, name);
     cleanup = startCrew(app, params, name);
@@ -92,7 +92,11 @@ function startCrew(app, params, crewName) {
   net.addEventListener('remoteState', (e) => monitors[e.detail.streamID]?.setState(e.detail.state));
   net.addEventListener('data', (e) => {
     const d = e.detail.data;
-    if (d?.t === 'status') monitors[d.role === ROLE.A ? idA : idB]?.setInfo(describeStatus(d));
+    if (d?.t !== 'status' || (d.role !== ROLE.A && d.role !== ROLE.B)) return;
+    // 來自網路的數字先清理再顯示
+    monitors[d.role === ROLE.A ? idA : idB]?.setInfo(describeStatus({
+      w: cleanNumber(d.w, 1, 8192), h: cleanNumber(d.h, 1, 8192), fps: cleanNumber(d.fps, 1, 240), mic: d.mic !== false,
+    }));
   });
 
   (async () => {

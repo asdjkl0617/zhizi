@@ -6,7 +6,7 @@
 import { ROLE, streamIdOf } from '../config.js';
 import { buildLinks } from '../links.js';
 import { createNet } from '../net.js';
-import { el, mount, toast, clock, copyText } from '../util.js';
+import { el, mount, toast, clock, copyText, cleanText, cleanNumber } from '../util.js';
 import { createMonitor, describeStatus } from './monitor.js';
 
 export function renderDirector(app, params) {
@@ -36,7 +36,8 @@ export function renderDirector(app, params) {
   const sophon = el('div', { class: 'sophon', 'aria-hidden': 'true' }, el('span', { class: 'sophon-core' }));
 
   const stage = el('section', { class: 'dir-stage' }, monA.root, monB.root);
-  const linksSheet = buildLinksSheet(params);
+  const whoList = el('ul', { class: 'who-list' });
+  const linksSheet = buildLinksSheet(params, whoList);
   mount(app, el('div', { class: 'director' }, top, stage, el('footer', { class: 'dir-foot' }, sophon), linksSheet));
 
   // ── 時鐘 ──
@@ -62,6 +63,7 @@ export function renderDirector(app, params) {
   if (net.mockNames) { net.mockNames[idA] = params.nameA; net.mockNames[idB] = params.nameB; }
   const statusOf = {}; // 演員回報的狀態
   const viewersOf = {}; // 每位演員回報的監看人數
+  const whoOf = {}; // 每位演員回報「誰在看我」
 
   net.addEventListener('status', (e) => {
     const map = { connecting: ['連線中', 'wait'], online: ['已連線', 'ok'], reconnecting: ['重新連線中', 'warn'], offline: ['離線', 'bad'] };
@@ -78,8 +80,10 @@ export function renderDirector(app, params) {
       const sid = d.role === ROLE.A ? idA : idB;
       statusOf[sid] = d;
       // 優先用演員算好的組員人數；舊資料沒有的話，用總人數扣掉對方演員和導演
-      viewersOf[sid] = Number.isFinite(d.crew) ? d.crew : Math.max(0, (Number(d.viewers) || 0) - 2);
-      monitors[sid].setInfo(describeStatus(d));
+      const safe = sanitizeStatus(d);
+      viewersOf[sid] = safe.crew;
+      whoOf[sid] = safe.who;
+      monitors[sid].setInfo(describeStatus(safe));
       updateWatchers();
     }
   });
@@ -88,7 +92,28 @@ export function renderDirector(app, params) {
     // 兩位演員各自回報看他的組員人數，取較大的那個（有人可能只連上其中一位）
     const n = Math.max(0, ...Object.values(viewersOf));
     watchers.textContent = n > 0 ? `${n} 人注視中` : '';
+    // 名單：去掉導演和演員，只列組員的名字；不是 crew: 開頭的就標成「不明」
+    const names = new Set();
+    let unknown = 0;
+    for (const list of Object.values(whoOf)) {
+      for (const label of list) {
+        if (label === 'director' || label.startsWith('actor:')) continue;
+        if (label.startsWith('crew:')) names.add(label.slice(5) || '未具名');
+        else unknown += 1;
+      }
+    }
+    whoList.replaceChildren(
+      ...[...names].map((name) => el('li', {}, name)),
+      ...(unknown ? [el('li', { class: 'danger-text' }, `不明的連線 ${unknown} 個`)] : []),
+    );
+    if (!names.size && !unknown) whoList.append(el('li', { class: 'note' }, '目前沒有組員在看'));
+    watchers.dataset.alert = unknown ? '1' : '';
+    if (unknown && !alerted) {
+      alerted = true;
+      toast('有不明的裝置在看畫面。打開「邀請連結」查看，必要時建立新場次。', { tone: 'error', ms: 8000 });
+    }
   }
+  let alerted = false;
 
   (async () => {
     try {
@@ -116,7 +141,7 @@ export function renderDirector(app, params) {
 }
 
 /** 導演室裡的邀請連結面板（不用回首頁也能再複製一次） */
-function buildLinksSheet(params) {
+function buildLinksSheet(params, whoList) {
   const session = { room: params.room, password: params.password, key: params.key, name: params.name, nameA: params.nameA, nameB: params.nameB };
   // 演員連結需要金鑰雜湊；導演端由金鑰算出
   const sheet = el('aside', { class: 'links-sheet', hidden: true, 'aria-label': '邀請連結' });
@@ -141,7 +166,21 @@ function buildLinksSheet(params) {
         b.addEventListener('click', async () => toast((await copyText(link)) ? `已複製「${who}」的連結` : '複製失敗'));
         return el('div', { class: 'sheet-row' }, el('span', {}, who), b);
       }),
+      el('h2', { class: 'sheet-sub' }, '正在看的人'),
+      whoList,
     );
   })();
   return sheet;
+}
+
+/** 演員回報的狀態來自網路，先清理成安全的格式再使用 */
+function sanitizeStatus(d) {
+  return {
+    w: cleanNumber(d.w, 1, 8192),
+    h: cleanNumber(d.h, 1, 8192),
+    fps: cleanNumber(d.fps, 1, 240),
+    mic: d.mic !== false,
+    crew: cleanNumber(d.crew, 0, 80),
+    who: Array.isArray(d.who) ? d.who.slice(0, 12).map((x) => cleanText(x, 24)) : [],
+  };
 }

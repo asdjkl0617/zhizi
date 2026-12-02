@@ -128,6 +128,8 @@ export class Net extends BaseNet {
 
     vdo.addEventListener('dataReceived', (e) => {
       const { data, uuid } = e.detail || {};
+      // 安全檢查：只收「小小的一般物件」，其他格式或過大的資料一律丟掉
+      if (!isSafeMessage(data)) return;
       const streamID = this.#streamFor(e.detail?.streamID, uuid) || e.detail?.streamID || null;
       this.emit('data', { data, uuid, streamID });
     });
@@ -256,7 +258,7 @@ export class MockNet extends BaseNet {
         if (this.closed) return;
         this.emit('data', {
           uuid: `mock_${role}`, streamID,
-          data: { t: 'status', role, w: portrait ? 720 : 1280, h: portrait ? 1280 : 720, fps: portrait ? 23.98 : 24, mic: true, viewers: 6, crew: 4 },
+          data: { t: 'status', role, w: portrait ? 720 : 1280, h: portrait ? 1280 : 720, fps: portrait ? 23.98 : 24, mic: true, viewers: 6, crew: 4, who: ['director', portrait ? 'actor:b' : 'actor:a', 'crew:燈光', 'crew:收音', 'crew:製片', 'crew:場記'] },
         });
       };
       tick();
@@ -276,6 +278,18 @@ export class MockNet extends BaseNet {
 }
 
 function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+/** 來自其他裝置的訊息：必須是一般物件、有字串型別的 t、序列化後小於 4KB */
+const MAX_MESSAGE_BYTES = 4096;
+export function isSafeMessage(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  if (typeof data.t !== 'string' || data.t.length > 16) return false;
+  try {
+    return JSON.stringify(data).length <= MAX_MESSAGE_BYTES;
+  } catch {
+    return false;
+  }
+}
 
 /** 畫一個會動的假畫面（模擬模式用） */
 export function fakeCameraStream({ portrait = false, label = '', withAudio = false } = {}) {

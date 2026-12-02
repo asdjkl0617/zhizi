@@ -85,6 +85,23 @@ export const storage = {
   },
 };
 
+/**
+ * 清理來自網址或其他裝置的文字：去掉控制字元、限制長度。
+ * 畫面上一律用 textContent 顯示，這裡是第二層保險。
+ */
+export function cleanText(value, max = 40) {
+  return String(value ?? '')
+    .replace(/[\u0000-\u001F\u007F​-‏‪-‮⁦-⁩]/g, '')
+    .trim()
+    .slice(0, max);
+}
+
+/** 把來自其他裝置的數字限制在合理範圍，不合理就回傳 0 */
+export function cleanNumber(value, min, max) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= min && n <= max ? n : 0;
+}
+
 /** 時鐘字串 HH:MM:SS */
 export function clock(date = new Date()) {
   return [date.getHours(), date.getMinutes(), date.getSeconds()]

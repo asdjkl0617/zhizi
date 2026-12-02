@@ -5,10 +5,10 @@
 // Phase 2 會加上明顯的錄影紅點。
 
 import { ROLE, STORE, CAPTURE, STATUS_INTERVAL_MS, streamIdOf } from '../config.js';
-import { verifyDirectorKey } from '../links.js';
+import { acceptDirectorCommand } from '../links.js';
 import { createNet } from '../net.js';
 import { openCamera, listDevices, describeMediaError, trackInfo, stopStream, keepScreenOn } from '../media.js';
-import { el, mount, toast, storage, initial, isPhone } from '../util.js';
+import { el, mount, toast, storage, initial, isPhone, cleanText } from '../util.js';
 
 export function renderActor(app, params, role) {
   document.body.dataset.theme = 'skytalk';
@@ -166,11 +166,12 @@ function showCall(ctx, remote) {
     if (e.detail.streamID === partnerId) root.dataset.partner = e.detail.state;
   });
   net.addEventListener('viewers', (e) => { viewers = e.detail.list; sendStatus(); });
+  const seenNonces = new Set();
   net.addEventListener('data', async (e) => {
     const d = e.detail.data;
     if (!d || d.t !== 'cmd') return;
-    // 只接受導演的指令
-    if (!(await verifyDirectorKey(d.k, params.keyHash))) return;
+    // 只接受導演的指令：金鑰要對、時間要在兩分鐘內、同一個指令編號只處理一次（防重播）
+    if (!(await acceptDirectorCommand(d, params.keyHash, seenNonces))) return;
     if (d.c === 'ping') net.send({ t: 'pong', role, at: d.at }, e.detail.uuid);
   });
 
@@ -189,6 +190,8 @@ function showCall(ctx, remote) {
       mic: micOn,
       viewers: viewers.length,
       crew: viewers.filter((v) => String(v.label).startsWith('crew')).length,
+      // 誰在看我（給導演確認沒有陌生人），最多 12 筆、每筆最多 24 字
+      who: viewers.slice(0, 12).map((v) => cleanText(v.label, 24)),
     });
   }
   const statusTimer = setInterval(sendStatus, STATUS_INTERVAL_MS);

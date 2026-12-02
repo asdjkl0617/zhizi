@@ -212,6 +212,9 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
   display: grid; gap: 10px; z-index: 20;
 }
 .sheet-row { display: flex; align-items: center; justify-content: space-between; }
+.sheet-sub { font-size: 15px; margin-top: 8px; color: var(--muted); }
+.who-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 15px; }
+.watchers[data-alert='1'] { color: var(--rec); }
 
 /* 窄螢幕（例如導演用平板直拿）：上下排 */
 @media (max-width: 760px) {
