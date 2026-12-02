@@ -1,6 +1,6 @@
 // 智子：首頁（導演建立場次、拿邀請連結）
 
-import { ROLE } from '../config.js';
+import { ROLE, APP } from '../config.js';
 import { createSession, listSessions, getSession, deleteSession, buildLinks } from '../links.js';
 import { el, mount, toast, copyText } from '../util.js';
 
@@ -14,6 +14,7 @@ export function renderHome(app, { sessionId } = {}) {
     ),
     session ? sessionPanel(session) : createPanel(),
     sessionList(session?.id),
+    el('p', { class: 'version note' }, `智子 ${APP.version}`),
   ));
 }
 

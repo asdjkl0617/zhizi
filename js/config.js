@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.4.0', // Phase 3b
+  version: '0.4.1', // 自動更新、電腦版聊天寬度
 };
 
 // VDO.Ninja 連線設定

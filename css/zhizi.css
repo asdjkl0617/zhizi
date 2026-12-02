@@ -560,6 +560,11 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .float-send { background: var(--star); color: var(--on-star); }
 .float-close { background: transparent; color: var(--sky-text); }
 .call.chatting .call-controls { display: none; }
+/* 電腦上：聊天靠左下、限制寬度，對方的臉才不會被蓋住 */
+@media (min-width: 700px) {
+  .float-chat { right: auto; width: min(520px, 60vw); padding-left: 20px; }
+}
+.version { text-align: center; margin: 0; font-family: var(--num); }
 
 /* 錄影紅框要蓋在聊天室和素材面板上面，打字時也看得到 */
 .rec-mark { z-index: 40; }

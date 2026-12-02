@@ -1,0 +1,29 @@
+{
+  "version": "0.4.1",
+  "files": [
+    "index.html",
+    "css/zhizi.css",
+    "js/chat.js",
+    "js/config.js",
+    "js/links.js",
+    "js/main.js",
+    "js/media.js",
+    "js/meet.js",
+    "js/net.js",
+    "js/recorder.js",
+    "js/settings.js",
+    "js/store.js",
+    "js/takelog.js",
+    "js/util.js",
+    "js/vendor/qrcode-generator.js",
+    "js/vendor/vdoninja-sdk.min.js",
+    "js/views/actor.js",
+    "js/views/chatview.js",
+    "js/views/crew.js",
+    "js/views/director.js",
+    "js/views/home.js",
+    "js/views/monitor.js",
+    "js/views/panels.js",
+    "js/views/takes.js"
+  ]
+}

@@ -63,6 +63,51 @@ if (!window.isSecureContext) {
 window.addEventListener('error', (e) => toast(`發生錯誤：${e.message}`, { tone: 'error', ms: 6000 }));
 window.addEventListener('unhandledrejection', (e) => toast(`發生錯誤：${e.reason?.message || e.reason}`, { tone: 'error', ms: 6000 }));
 
+// ── 自動更新 ──
+// GitHub Pages 會讓瀏覽器把程式快取約 10 分鐘，剛改版時有些裝置還在跑舊版。
+// 打開頁面時比對 version.json：版本不同就重新下載所有檔案、重新載入一次。
+// 只在剛打開的 8 秒內自動更新；之後（可能已經在通話或錄影）只提醒，不打斷。
+const loadedAt = Date.now();
+async function checkUpdate() {
+  if (location.protocol === 'file:') return;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store', signal: ctrl.signal });
+    if (!res.ok) return;
+    const info = await res.json();
+    const latest = typeof info?.version === 'string' ? info.version.slice(0, 20) : '';
+    if (!latest || latest === APP.version) return;
+    if (Date.now() - loadedAt > 8000) {
+      toast(`有新版本 ${latest}，這次結束後重新整理就會更新`, { ms: 6000 });
+      return;
+    }
+    // 同一個版本只自動試一次，避免一直重新載入
+    let tried = '';
+    try { tried = sessionStorage.getItem('zhizi.updateTried') || ''; } catch { /* 無痕模式 */ }
+    if (tried === latest) {
+      toast('有新版本，但自動更新沒有成功。請強制重新整理：Mac 按 Cmd+Shift+R，Windows 按 Ctrl+F5。', { tone: 'error', ms: 10000 });
+      return;
+    }
+    try { sessionStorage.setItem('zhizi.updateTried', latest); } catch { /* 無痕模式 */ }
+    mount(app, el('div', { class: 'error-page' },
+      el('div', { class: 'mark', 'aria-hidden': 'true' }, el('span', { class: 'mark-dot' })),
+      el('p', {}, `更新到 ${latest}…`),
+    ));
+    // 只重新下載本站的檔案（路徑只能是英數、底線、斜線、點、橫線）
+    const files = (Array.isArray(info.files) ? info.files : [])
+      .filter((f) => typeof f === 'string' && /^[A-Za-z0-9_./-]{1,80}$/.test(f) && !f.includes('..'))
+      .slice(0, 80);
+    await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => {})));
+    location.reload();
+  } catch {
+    /* 網路不通或逾時：照舊使用目前版本 */
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 window.addEventListener('hashchange', route);
 document.documentElement.dataset.version = APP.version;
 route();
+checkUpdate();
