@@ -68,7 +68,9 @@ function startCrew(app, params, crewName) {
     el('span', { class: 'spacer' }),
     soundButton,
   );
-  mount(app, el('div', { class: 'crew' }, bar, stage));
+  const root = el('div', { class: 'crew' }, bar, stage);
+  const recOf = {};
+  mount(app, root);
 
   // 組員預設靜音：現場好幾支手機同時出聲會干擾收音
   let soundOn = false;
@@ -93,10 +95,16 @@ function startCrew(app, params, crewName) {
   net.addEventListener('data', (e) => {
     const d = e.detail.data;
     if (d?.t !== 'status' || (d.role !== ROLE.A && d.role !== ROLE.B)) return;
+    const mon = monitors[d.role === ROLE.A ? idA : idB];
     // 來自網路的數字先清理再顯示
-    monitors[d.role === ROLE.A ? idA : idB]?.setInfo(describeStatus({
+    mon?.setInfo(describeStatus({
       w: cleanNumber(d.w, 1, 8192), h: cleanNumber(d.h, 1, 8192), fps: cleanNumber(d.fps, 1, 240), mic: d.mic !== false,
     }));
+    // 錄影中：組員也要知道，現場才會安靜
+    const recording = d.rec?.s === 'recording';
+    recOf[d.role] = recording;
+    mon?.setRec(recording ? 'on' : 'off', recording ? '錄影中' : '');
+    root.classList.toggle('rolling', Object.values(recOf).some(Boolean));
   });
 
   (async () => {

@@ -9,7 +9,10 @@
 //   remote      { streamID, stream }          被監看的畫面有新的影音軌
 //   remoteState { streamID, state: 'waiting' | 'live' | 'lost' }
 //   data        { data, uuid, streamID }       收到 P2P 資料
-//   viewers     { list: [{ uuid, label }] }    （發布者）目前有誰在看我
+//   viewers     { list: [{ uuid, label, named, since }] }  （發布者）目前有誰在看我
+//
+// 名字的傳遞：監看的人連上後，會透過加密的資料通道主動送 { t:'hello', label }。
+// 不靠 SDK 內建的標籤，因為那個機制不保證送達。
 
 import { SIGNAL, REWATCH_DELAY_MS } from './config.js';
 
@@ -29,7 +32,8 @@ export class Net extends BaseNet {
     this.vdo = null;
     this.watched = new Map(); // streamID → { opts, stream, live, timer }
     this.uuidToStream = new Map(); // 監看連線的 uuid → streamID
-    this.viewers = new Map(); // 看我的人：uuid → label
+    this.viewers = new Map(); // 看我的人：uuid → { label, named, since }
+    this.helloTimer = null;
     this.publishedId = null;
     this.closed = false;
   }
@@ -50,6 +54,10 @@ export class Net extends BaseNet {
     await vdo.connect();
     await vdo.joinRoom({ room: this.room, password: this.password });
     this.emit('status', { state: 'online' });
+    // 每 15 秒再報一次名字（對方重新整理頁面後才認得出我）
+    this.helloTimer = setInterval(() => {
+      for (const [sid, w] of this.watched) if (w.live) this.send({ t: 'hello', label: this.label }, { streamID: sid });
+    }, 15000);
   }
 
   #wire(vdo) {
@@ -90,8 +98,8 @@ export class Net extends BaseNet {
     vdo.addEventListener('peerConnected', (e) => {
       const { uuid, connection } = e.detail || {};
       if (connection?.type === 'publisher') {
-        // 有人來看我
-        this.viewers.set(uuid, connection.info?.label || '');
+        // 有人來看我；名字等對方的 hello
+        if (!this.viewers.has(uuid)) this.viewers.set(uuid, { label: '', named: false, since: Date.now() });
         this.#emitViewers();
       } else if (connection?.streamID) {
         const sid = this.#streamFor(connection.streamID, uuid);
@@ -101,9 +109,19 @@ export class Net extends BaseNet {
 
     vdo.addEventListener('peerInfo', (e) => {
       const { uuid, info } = e.detail || {};
-      if (this.viewers.has(uuid)) {
-        this.viewers.set(uuid, info?.label || '');
+      const v = this.viewers.get(uuid);
+      // SDK 的標籤只當備用：已經用 hello 報過名字的就不覆蓋
+      if (v && !v.named && info?.label) {
+        v.label = String(info.label);
         this.#emitViewers();
+      }
+    });
+
+    // 我連上某個發布者的資料通道時，先報上自己的名字
+    vdo.addEventListener('dataChannelOpen', (e) => {
+      const { uuid, type } = e.detail || {};
+      if (type === 'viewer' && uuid) {
+        try { vdo.sendData({ t: 'hello', label: this.label }, uuid); } catch { /* 下一輪再報 */ }
       }
     });
 
@@ -130,6 +148,15 @@ export class Net extends BaseNet {
       const { data, uuid } = e.detail || {};
       // 安全檢查：只收「小小的一般物件」，其他格式或過大的資料一律丟掉
       if (!isSafeMessage(data)) return;
+      // 別人報上名字：記下來，不往畫面層傳
+      if (data.t === 'hello') {
+        const label = validHelloLabel(data.label);
+        if (!label || !uuid) return;
+        const v = this.viewers.get(uuid) || { since: Date.now() };
+        this.viewers.set(uuid, { ...v, label, named: true });
+        this.#emitViewers();
+        return;
+      }
       const streamID = this.#streamFor(e.detail?.streamID, uuid) || e.detail?.streamID || null;
       this.emit('data', { data, uuid, streamID });
     });
@@ -151,7 +178,7 @@ export class Net extends BaseNet {
   }
 
   #emitViewers() {
-    const list = [...this.viewers.entries()].map(([uuid, label]) => ({ uuid, label }));
+    const list = [...this.viewers.entries()].map(([uuid, v]) => ({ uuid, label: v.label, named: v.named, since: v.since }));
     this.emit('viewers', { list });
   }
 
@@ -213,6 +240,7 @@ export class Net extends BaseNet {
 
   async close() {
     this.closed = true;
+    clearInterval(this.helloTimer);
     for (const w of this.watched.values()) clearTimeout(w.timer);
     try { await this.vdo?.disconnect(); } catch { /* 已經斷了 */ }
   }
@@ -228,6 +256,7 @@ export class MockNet extends BaseNet {
     this.watched = new Map();
     this.closed = false;
     this.mockNames = {};
+    this.mockRec = { a: { s: 'idle', id: '', start: 0 }, b: { s: 'idle', id: '', start: 0 } };
   }
 
   async start() {
@@ -236,7 +265,7 @@ export class MockNet extends BaseNet {
     this.emit('status', { state: 'online' });
     // 假裝有導演和三位組員在看
     setTimeout(() => this.emit('viewers', {
-      list: [{ uuid: 'm1', label: 'director' }, { uuid: 'm2', label: 'crew:燈光' }, { uuid: 'm3', label: 'crew:收音' }, { uuid: 'm4', label: 'crew:製片' }],
+      list: [['m1', 'director'], ['m2', 'crew:燈光'], ['m3', 'crew:收音'], ['m4', 'crew:製片']].map(([uuid, label]) => ({ uuid, label, named: true, since: Date.now() })),
     }), 900);
   }
 
@@ -258,7 +287,7 @@ export class MockNet extends BaseNet {
         if (this.closed) return;
         this.emit('data', {
           uuid: `mock_${role}`, streamID,
-          data: { t: 'status', role, w: portrait ? 720 : 1280, h: portrait ? 1280 : 720, fps: portrait ? 23.98 : 24, mic: true, viewers: 6, crew: 4, who: ['director', portrait ? 'actor:b' : 'actor:a', 'crew:燈光', 'crew:收音', 'crew:製片', 'crew:場記'] },
+          data: { t: 'status', role, rec: this.#mockRecStatus(role), w: portrait ? 720 : 1280, h: portrait ? 1280 : 720, fps: portrait ? 23.98 : 24, mic: true, viewers: 6, crew: 4, who: ['director', portrait ? 'actor:b' : 'actor:a', 'crew:燈光', 'crew:收音', 'crew:製片', 'crew:場記'] },
         });
       };
       tick();
@@ -266,8 +295,27 @@ export class MockNet extends BaseNet {
     }, portrait ? 700 : 1100);
   }
 
-  send(data) {
+  #mockRecStatus(role) {
+    const r = this.mockRec[role];
+    return { s: r.s, id: r.id, el: r.s === 'recording' ? Date.now() - r.start : 0, n: 3, free: 41200, err: '', bg: false };
+  }
+
+  send(data, target) {
     if (data?.t === 'ping') setTimeout(() => this.emit('data', { uuid: 'mock', streamID: null, data: { t: 'pong', at: data.at } }), 80);
+    // 模擬演員收到導演的開錄、停錄指令
+    if (data?.t === 'cmd' && target?.streamID) {
+      const role = /_a$/.test(target.streamID) ? 'a' : 'b';
+      const r = this.mockRec[role];
+      const reply = (d) => setTimeout(() => this.emit('data', { uuid: `mock_${role}`, streamID: target.streamID, data: { t: 'rec', role, ...d } }), 250);
+      if (data.c === 'rec.start' && data.take?.id) {
+        if (r.id !== data.take.id) Object.assign(r, { s: 'recording', id: data.take.id, start: Date.now() });
+        reply({ s: 'recording', id: r.id });
+      } else if (data.c === 'rec.stop') {
+        const bytes = Math.round((Date.now() - r.start) * 1000);
+        Object.assign(r, { s: 'idle' });
+        reply({ s: 'saved', id: data.id, bytes });
+      }
+    }
     return true;
   }
 
@@ -278,6 +326,13 @@ export class MockNet extends BaseNet {
 }
 
 function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+/** hello 的名字格式：導演、演員 a/b、或 crew: 加 1 到 10 個字 */
+function validHelloLabel(label) {
+  if (typeof label !== 'string') return '';
+  const clean = label.replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim();
+  return /^(director|actor:[ab]|crew:.{1,10})$/u.test(clean) ? clean : '';
+}
 
 /** 來自其他裝置的訊息：必須是一般物件、有字串型別的 t、序列化後小於 4KB */
 const MAX_MESSAGE_BYTES = 4096;

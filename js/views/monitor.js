@@ -23,10 +23,12 @@ export function createMonitor({ name, shape = 'landscape', meter = true }) {
   const meterBar = el('span', { class: 'mon-meter-bar' });
   const meterBox = meter ? el('div', { class: 'mon-meter', 'aria-hidden': 'true' }, meterBar) : null;
   const info = el('span', { class: 'mon-info' });
-  const label = el('div', { class: 'mon-label' }, el('span', { class: 'mon-name' }, name), info);
+  const recBadge = el('span', { class: 'mon-rec' });
+  const alertBox = el('div', { class: 'mon-alert', role: 'status', hidden: true });
+  const label = el('div', { class: 'mon-label' }, el('span', { class: 'mon-rec-dot', 'aria-hidden': 'true' }), el('span', { class: 'mon-name' }, name), recBadge, info);
 
-  const root = el('figure', { class: `monitor shape-${shape}`, dataset: { state: 'waiting' } },
-    el('div', { class: 'mon-frame' }, video, stateBox, meterBox, label),
+  const root = el('figure', { class: `monitor shape-${shape}`, dataset: { state: 'waiting', rec: 'off' } },
+    el('div', { class: 'mon-frame' }, video, stateBox, meterBox, label, alertBox),
   );
 
   let levelMeter = null;
@@ -60,6 +62,19 @@ export function createMonitor({ name, shape = 'landscape', meter = true }) {
     },
     /** 顯示演員回報的規格 */
     setInfo(text) { info.textContent = text || ''; },
+    /**
+     * 錄影狀態：'off' 沒在錄、'on' 錄影中、'missing' 導演在錄但這台沒在錄、'saved' 剛存好
+     * text 是要顯示在名字旁邊的短字（例如經過時間）
+     */
+    setRec(state, text = '') {
+      root.dataset.rec = state;
+      recBadge.textContent = text;
+    },
+    /** 畫面下方的警告（空字串就隱藏） */
+    setAlert(text) {
+      alertBox.textContent = text || '';
+      alertBox.hidden = !text;
+    },
     /** 依實際畫面比例切換直式或橫式外框 */
     setShape(next) {
       root.classList.remove('shape-portrait', 'shape-landscape');
@@ -94,5 +109,6 @@ export function describeStatus(s) {
   if (s.w && s.h) parts.push(`${s.w}×${s.h}`);
   if (s.fps) parts.push(`${Math.round(s.fps * 100) / 100} 格`);
   if (s.mic === false) parts.push('麥克風關閉');
+  if (Number.isFinite(s.free) && s.free > 0) parts.push(`剩 ${s.free >= 1024 ? `${(s.free / 1024).toFixed(1)} GB` : `${s.free} MB`}`);
   return parts.join('，');
 }

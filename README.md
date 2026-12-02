@@ -10,6 +10,11 @@
 2. 把四條連結分別傳給：戶外演員（手機）、房間演員（Mac 用 Chrome）、組員（四人共用）、導演自己。手機可以直接掃 QR Code。
 3. 演員打開連結，確認鏡頭後按「加入通話」。
 4. 導演按「進入導演室」，看到兩個畫面後按「開啟聲音」。
+5. 在上方填好「場」和「鏡」，按下方的智子（那個圓點）開錄；再按兩次停錄，鏡次會自動加一。
+6. 拍完收檔：
+   - **房間的 Mac**：每停一次錄就自動下載到「下載」資料夾（Chrome 第一次會問能不能下載多個檔案，選允許）。
+   - **戶外的手機**：點螢幕叫出控制列，按資料夾圖示打開「素材」，每一顆按「存到手機」。
+7. 用 `tools/conform-24.command` 把備份檔轉成固定 24 格再剪接（需要 `brew install ffmpeg`）。
 
 ## 安全設計
 
@@ -59,12 +64,16 @@ js/views/director.js    導演室
 js/views/crew.js        組員監看
 js/views/actor.js       演員端（SkyTalk 風格通話）
 js/views/monitor.js     監看畫面元件
+js/views/takes.js       演員端「素材」面板（存檔、刪除）
+js/recorder.js          24 格畫布錄影
+js/store.js             素材儲存（IndexedDB，每 10 秒存一段）
+tools/conform-24.command  Mac 用：把備份檔轉成固定 24 格 H.264
 js/vendor/              VDO.Ninja SDK v1.6.2（MPL-2.0）、qrcode-generator 1.4.4（MIT）
 ```
 
 ## 進度
 
 - [x] Phase 1：骨架與連線
-- [ ] Phase 2：錄影核心（24 格畫布錄影、遠端開停、場次鏡次檔名）
+- [x] Phase 2：錄影核心（24 格畫布錄影、遠端開停、場次鏡次檔名、錄影紅框、素材面板）
 - [ ] Phase 3：現場功能（同步標記、打點、設定推送）
 - [ ] Phase 4：打磨與實測

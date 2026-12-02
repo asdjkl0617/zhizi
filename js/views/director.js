@@ -1,12 +1,14 @@
 // 智子：導演室
 //
-// Phase 1：同時監看兩位演員的畫面與聲音、看連線狀態、看有幾個人在監看、拿邀請連結。
-// Phase 2 會在下方的「智子」按下開錄；目前那個點只是待機標記。
+// 監看兩位演員的畫面與聲音、設定場次鏡次、按下「智子」遠端開錄與停錄。
+// 開錄後智子那個點會展開成一圈紅線，包住兩個畫面。
+// 每台演員機都要回報「我真的在錄」，沒有回報的會在畫面上警告。
 
-import { ROLE, streamIdOf } from '../config.js';
-import { buildLinks } from '../links.js';
+import { ROLE, REC_ACK, streamIdOf } from '../config.js';
+import { buildLinks, makeDirectorCommand } from '../links.js';
 import { createNet } from '../net.js';
-import { el, mount, toast, clock, copyText, cleanText, cleanNumber } from '../util.js';
+import { formatElapsed, formatBytes } from '../recorder.js';
+import { el, mount, toast, clock, copyText, cleanText, cleanNumber, randomId, storage } from '../util.js';
 import { createMonitor, describeStatus } from './monitor.js';
 
 export function renderDirector(app, params) {
@@ -15,12 +17,26 @@ export function renderDirector(app, params) {
 
   const idA = streamIdOf(params.room, ROLE.A);
   const idB = streamIdOf(params.room, ROLE.B);
+  const roles = [ROLE.A, ROLE.B];
+  const sidOf = { [ROLE.A]: idA, [ROLE.B]: idB };
+  const nameOf = { [ROLE.A]: params.nameA, [ROLE.B]: params.nameB };
   const monA = createMonitor({ name: params.nameA, shape: 'portrait' });
   const monB = createMonitor({ name: params.nameB, shape: 'landscape' });
   const monitors = { [idA]: monA, [idB]: monB };
+  const monOf = { [ROLE.A]: monA, [ROLE.B]: monB };
+
+  // ── 場次與鏡次（每個場次各自記住）──
+  const slateKey = `zhizi.slate.${params.room}`;
+  const logKey = `zhizi.log.${params.room}`;
+  const savedSlate = storage.get(slateKey, { scene: '1', takeNo: 1 });
+  const sceneInput = el('input', { class: 'slate-in', type: 'text', inputmode: 'text', maxlength: 6, value: savedSlate.scene, 'aria-label': '場次', autocomplete: 'off' });
+  const takeInput = el('input', { class: 'slate-in', type: 'number', min: 1, max: 999, value: savedSlate.takeNo, 'aria-label': '鏡次' });
+  const saveSlate = () => storage.set(slateKey, { scene: cleanText(sceneInput.value, 6) || '1', takeNo: cleanNumber(takeInput.value, 1, 999) || 1 });
+  sceneInput.addEventListener('change', saveSlate);
+  takeInput.addEventListener('change', saveSlate);
 
   // ── 上方資訊列 ──
-  const clockText = el('span', { class: 'tc', 'aria-label': '現在時間' }, clock());
+  const tc = el('span', { class: 'tc', 'aria-live': 'off' }, clock());
   const netChip = el('span', { class: 'chip', dataset: { tone: 'wait' } }, '連線中');
   const watchers = el('span', { class: 'watchers' }, '');
   const soundButton = el('button', { type: 'button', class: 'btn', 'aria-pressed': 'false' }, '開啟聲音');
@@ -28,20 +44,23 @@ export function renderDirector(app, params) {
 
   const top = el('header', { class: 'dir-top' },
     el('div', { class: 'dir-title' }, el('strong', {}, params.name || '未命名場次'), netChip),
-    el('div', { class: 'dir-center' }, el('span', { class: 'slate', 'aria-label': '場次與鏡次（Phase 2 啟用）' }, '待機'), clockText),
+    el('div', { class: 'dir-center' },
+      el('label', { class: 'slate' }, el('span', {}, '場'), sceneInput),
+      el('label', { class: 'slate' }, el('span', {}, '鏡'), takeInput),
+      tc,
+    ),
     el('div', { class: 'dir-right' }, watchers, soundButton, linksButton),
   );
 
-  // ── 智子（Phase 1 只是待機的點）──
-  const sophon = el('div', { class: 'sophon', 'aria-hidden': 'true' }, el('span', { class: 'sophon-core' }));
+  // ── 智子：開錄／停錄 ──
+  const sophon = el('button', { type: 'button', class: 'sophon', 'aria-label': '開始錄影' }, el('span', { class: 'sophon-core', 'aria-hidden': 'true' }));
+  const sophonHint = el('p', { class: 'sophon-hint', role: 'status' }, '');
 
   const stage = el('section', { class: 'dir-stage' }, monA.root, monB.root);
   const whoList = el('ul', { class: 'who-list' });
   const linksSheet = buildLinksSheet(params, whoList);
-  mount(app, el('div', { class: 'director' }, top, stage, el('footer', { class: 'dir-foot' }, sophon), linksSheet));
-
-  // ── 時鐘 ──
-  const clockTimer = setInterval(() => { clockText.textContent = clock(); }, 1000);
+  const root = el('div', { class: 'director' }, top, stage, el('footer', { class: 'dir-foot' }, sophon, sophonHint), linksSheet);
+  mount(app, root);
 
   // ── 聲音 ──
   let soundOn = false;
@@ -61,9 +80,9 @@ export function renderDirector(app, params) {
   // ── 連線 ──
   const net = createNet(params, 'director');
   if (net.mockNames) { net.mockNames[idA] = params.nameA; net.mockNames[idB] = params.nameB; }
-  const statusOf = {}; // 演員回報的狀態
-  const viewersOf = {}; // 每位演員回報的監看人數
+  const viewersOf = {}; // 每位演員回報的組員人數
   const whoOf = {}; // 每位演員回報「誰在看我」
+  const actorRec = {}; // 每位演員回報的錄影狀態 { s, id, el, n, free, err, bg, at }
 
   net.addEventListener('status', (e) => {
     const map = { connecting: ['連線中', 'wait'], online: ['已連線', 'ok'], reconnecting: ['重新連線中', 'warn'], offline: ['離線', 'bad'] };
@@ -72,35 +91,180 @@ export function renderDirector(app, params) {
     netChip.dataset.tone = tone;
   });
   net.addEventListener('remote', (e) => monitors[e.detail.streamID]?.setStream(e.detail.stream));
-  net.addEventListener('remoteState', (e) => monitors[e.detail.streamID]?.setState(e.detail.state));
+  net.addEventListener('remoteState', (e) => {
+    monitors[e.detail.streamID]?.setState(e.detail.state);
+    refreshRecUi();
+  });
   net.addEventListener('data', (e) => {
     const d = e.detail.data;
-    if (!d || typeof d !== 'object') return;
-    if (d.t === 'status' && (d.role === ROLE.A || d.role === ROLE.B)) {
-      const sid = d.role === ROLE.A ? idA : idB;
-      statusOf[sid] = d;
-      // 優先用演員算好的組員人數；舊資料沒有的話，用總人數扣掉對方演員和導演
+    if (!d || (d.role !== ROLE.A && d.role !== ROLE.B)) return;
+    const role = d.role;
+    if (d.t === 'status') {
       const safe = sanitizeStatus(d);
-      viewersOf[sid] = safe.crew;
-      whoOf[sid] = safe.who;
-      monitors[sid].setInfo(describeStatus(safe));
+      viewersOf[role] = safe.crew;
+      whoOf[role] = safe.who;
+      if (safe.rec) actorRec[role] = { ...safe.rec, at: Date.now() };
+      monOf[role].setInfo(describeStatus({ ...safe, free: safe.rec?.free }));
       updateWatchers();
+      refreshRecUi();
+    } else if (d.t === 'rec') {
+      // 演員對開錄、停錄指令的確認
+      const s = typeof d.s === 'string' ? d.s : '';
+      const id = typeof d.id === 'string' ? d.id.slice(0, 24) : '';
+      const prev = actorRec[role] || {};
+      if (s === 'recording') actorRec[role] = { ...prev, s: 'recording', id, el: 0, err: '', at: Date.now() };
+      else if (s === 'stopped' || s === 'saved') actorRec[role] = { ...prev, s: 'idle', at: Date.now(), lastSaved: s === 'saved' ? { id, bytes: cleanNumber(d.bytes, 0, 1e12) } : prev.lastSaved };
+      else if (s === 'failed') actorRec[role] = { ...prev, s: 'idle', err: cleanText(d.err, 80), at: Date.now() };
+      refreshRecUi();
     }
   });
 
+  // ── 開錄、停錄 ──
+  let roll = null; // { id, scene, takeNo, startedAt, phase: 'starting'|'rolling'|'stopping', confirmed:{}, failed:{} }
+  let loop = null;
+  let armedStop = false;
+  let armTimer = null;
+
+  sophon.addEventListener('click', () => {
+    if (!roll) return startRoll();
+    if (roll.phase === 'stopping') return;
+    // 停錄要按兩次，避免誤觸
+    if (!armedStop) {
+      armedStop = true;
+      root.classList.add('arm-stop');
+      sophonHint.textContent = '再按一次停止錄影';
+      armTimer = setTimeout(() => { armedStop = false; root.classList.remove('arm-stop'); refreshRecUi(); }, 3000);
+      return;
+    }
+    clearTimeout(armTimer);
+    armedStop = false;
+    root.classList.remove('arm-stop');
+    stopRoll();
+  });
+
+  function startRoll() {
+    saveSlate();
+    const take = { id: randomId(12), scene: cleanText(sceneInput.value, 6) || '1', takeNo: cleanNumber(takeInput.value, 1, 999) || 1 };
+    roll = { ...take, startedAt: Date.now(), phase: 'starting', confirmed: {}, failed: {} };
+    root.classList.add('rolling');
+    sophon.setAttribute('aria-label', '停止錄影');
+    sceneInput.disabled = true;
+    takeInput.disabled = true;
+    sendUntil('rec.start', { take }, (role) => actorRec[role]?.s === 'recording' && actorRec[role]?.id === take.id, () => {
+      if (roll) roll.phase = 'rolling';
+    });
+    refreshRecUi();
+  }
+
+  function stopRoll() {
+    if (!roll) return;
+    roll.phase = 'stopping';
+    roll.stoppedAt = Date.now();
+    const id = roll.id;
+    sendUntil('rec.stop', { id }, (role) => actorRec[role]?.s === 'idle' || (actorRec[role]?.id && actorRec[role].id !== id), (failed) => {
+      // 記錄這一鏡
+      const log = storage.get(logKey, []);
+      log.push({
+        id, scene: roll.scene, takeNo: roll.takeNo, start: roll.startedAt, stop: roll.stoppedAt,
+        result: Object.fromEntries(roles.map((r) => [r, roll.failed[r] ? 'failed' : 'ok'])),
+      });
+      storage.set(logKey, log.slice(-500));
+      if (failed.length) toast(`${failed.map((r) => nameOf[r]).join('、')} 沒有回應停錄指令，可能還在錄，請到現場確認。`, { tone: 'error', ms: 8000 });
+      // 下一鏡
+      takeInput.value = String((cleanNumber(takeInput.value, 1, 999) || 1) + 1);
+      saveSlate();
+      roll = null;
+      root.classList.remove('rolling');
+      sophon.setAttribute('aria-label', '開始錄影');
+      sceneInput.disabled = false;
+      takeInput.disabled = false;
+      refreshRecUi();
+    });
+    refreshRecUi();
+  }
+
+  /**
+   * 對兩位演員送指令，沒確認就每 1.5 秒重送一次，最多 12 秒。
+   * done(failedRoles) 在全部確認或時間到時呼叫一次。
+   */
+  function sendUntil(c, extra, isDone, done) {
+    clearInterval(loop);
+    const t0 = Date.now();
+    const pending = new Set(roles);
+    const tick = () => {
+      for (const role of [...pending]) {
+        if (isDone(role)) { pending.delete(role); if (roll) roll.confirmed[role] = true; continue; }
+        net.send(makeDirectorCommand(params.key, c, extra), { streamID: sidOf[role] });
+      }
+      if (!pending.size || Date.now() - t0 > REC_ACK.giveUpMs) {
+        clearInterval(loop);
+        loop = null;
+        const failed = [...pending];
+        if (roll) for (const role of failed) roll.failed[role] = true;
+        if (failed.length && c === 'rec.start') {
+          toast(`${failed.map((r) => nameOf[r]).join('、')} 沒有開始錄影！請檢查那台裝置。`, { tone: 'error', ms: 8000 });
+        }
+        done?.(failed);
+        refreshRecUi();
+      }
+    };
+    tick();
+    loop = setInterval(tick, REC_ACK.retryMs);
+  }
+
+  // ── 錄影狀態顯示 ──
+  function refreshRecUi() {
+    for (const role of roles) {
+      const mon = monOf[role];
+      const r = actorRec[role];
+      const recording = r?.s === 'recording';
+      if (recording) {
+        mon.setRec('on', formatElapsed((r.el || 0) + (Date.now() - (r.at || Date.now()))));
+      } else if (roll && roll.phase !== 'stopping' && (roll.failed[role] || Date.now() - roll.startedAt > 3000)) {
+        mon.setRec('missing', '沒有在錄');
+      } else if (r?.lastSaved && !roll) {
+        mon.setRec('saved', `已存 ${formatBytes(r.lastSaved.bytes)}`);
+      } else {
+        mon.setRec('off', '');
+      }
+      const alerts = [];
+      if (r?.err) alerts.push(r.err);
+      if (r?.bg) alerts.push('畫面切到背景了');
+      if (Number.isFinite(r?.free) && r.free > 0 && r.free < 2048) alerts.push('儲存空間快不夠了');
+      mon.setAlert(alerts.join('。'));
+    }
+    if (roll) {
+      tc.textContent = formatElapsed(Date.now() - roll.startedAt);
+      if (!armedStop) {
+        const missing = roles.filter((r) => roll.failed[r]);
+        sophonHint.textContent = roll.phase === 'starting' ? '等待演員確認…'
+          : roll.phase === 'stopping' ? '停錄中…'
+            : missing.length ? `${missing.map((r) => nameOf[r]).join('、')} 沒有在錄` : '';
+      }
+    } else {
+      tc.textContent = clock();
+      sophonHint.textContent = '';
+    }
+  }
+  const uiTimer = setInterval(refreshRecUi, 500);
+
+  // ── 監看名單 ──
+  let alerted = false;
   function updateWatchers() {
-    // 兩位演員各自回報看他的組員人數，取較大的那個（有人可能只連上其中一位）
     const n = Math.max(0, ...Object.values(viewersOf));
     watchers.textContent = n > 0 ? `${n} 人注視中` : '';
-    // 名單：去掉導演和演員，只列組員的名字；不是 crew: 開頭的就標成「不明」
+    // 名單：去掉導演和演員，只列組員的名字；不是 crew: 開頭的就算不明
     const names = new Set();
     let unknown = 0;
     for (const list of Object.values(whoOf)) {
+      let unknownHere = 0;
       for (const label of list) {
-        if (label === 'director' || label.startsWith('actor:')) continue;
-        if (label.startsWith('crew:')) names.add(label.slice(5) || '未具名');
-        else unknown += 1;
+        if (label === 'director' || label === 'actor:a' || label === 'actor:b') continue;
+        if (label.startsWith('crew:') && label.length > 5) names.add(label.slice(5));
+        else unknownHere += 1;
       }
+      // 同一個不明裝置可能同時在看兩位演員，取較大的數字，不重複計算
+      unknown = Math.max(unknown, unknownHere);
     }
     whoList.replaceChildren(
       ...[...names].map((name) => el('li', {}, name)),
@@ -113,7 +277,6 @@ export function renderDirector(app, params) {
       toast('有不明的裝置在看畫面。打開「邀請連結」查看，必要時建立新場次。', { tone: 'error', ms: 8000 });
     }
   }
-  let alerted = false;
 
   (async () => {
     try {
@@ -127,12 +290,13 @@ export function renderDirector(app, params) {
     }
   })();
 
-  // 離開頁面前提醒（Phase 2 錄影中會更重要）
+  // 離開導演室前提醒（錄影中尤其重要）
   const beforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
   window.addEventListener('beforeunload', beforeUnload);
 
   return () => {
-    clearInterval(clockTimer);
+    clearInterval(uiTimer);
+    clearInterval(loop);
     window.removeEventListener('beforeunload', beforeUnload);
     monA.destroy();
     monB.destroy();
@@ -143,7 +307,6 @@ export function renderDirector(app, params) {
 /** 導演室裡的邀請連結面板（不用回首頁也能再複製一次） */
 function buildLinksSheet(params, whoList) {
   const session = { room: params.room, password: params.password, key: params.key, name: params.name, nameA: params.nameA, nameB: params.nameB };
-  // 演員連結需要金鑰雜湊；導演端由金鑰算出
   const sheet = el('aside', { class: 'links-sheet', hidden: true, 'aria-label': '邀請連結' });
   (async () => {
     const { sha256Hex } = await import('../util.js');
@@ -175,6 +338,15 @@ function buildLinksSheet(params, whoList) {
 
 /** 演員回報的狀態來自網路，先清理成安全的格式再使用 */
 function sanitizeStatus(d) {
+  const rec = d.rec && typeof d.rec === 'object' ? {
+    s: ['idle', 'starting', 'recording', 'stopping'].includes(d.rec.s) ? d.rec.s : 'idle',
+    id: typeof d.rec.id === 'string' ? d.rec.id.slice(0, 24) : '',
+    el: cleanNumber(d.rec.el, 0, 86_400_000),
+    n: cleanNumber(d.rec.n, 0, 9999),
+    free: d.rec.free === null ? null : cleanNumber(d.rec.free, 0, 10_000_000),
+    err: cleanText(d.rec.err, 80),
+    bg: d.rec.bg === true,
+  } : null;
   return {
     w: cleanNumber(d.w, 1, 8192),
     h: cleanNumber(d.h, 1, 8192),
@@ -182,5 +354,6 @@ function sanitizeStatus(d) {
     mic: d.mic !== false,
     crew: cleanNumber(d.crew, 0, 80),
     who: Array.isArray(d.who) ? d.who.slice(0, 12).map((x) => cleanText(x, 24)) : [],
+    rec,
   };
 }

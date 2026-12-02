@@ -153,7 +153,8 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .mon-frame { position: relative; width: 100%; height: 100%; background: var(--well); border-radius: 4px; overflow: hidden; }
 .mon-frame video { width: 100%; height: 100%; object-fit: contain; }
 .mon-label {
-  position: absolute; left: 10px; top: 10px; display: flex; align-items: baseline; gap: 10px;
+  position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px;
+  max-width: calc(100% - 30px);
   padding: 3px 10px; border-radius: 6px; background: rgba(21, 27, 36, 0.72);
   font-size: 14px;
 }
@@ -336,7 +337,104 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .ctl.end.armed { box-shadow: 0 0 0 4px rgba(217, 87, 63, 0.45); }
 .icon { display: grid; place-items: center; }
 
+/* ==========================================================================
+   Phase 2：錄影
+   ========================================================================== */
+
+/* 場次、鏡次 */
+.dir-center { align-items: center; }
+.slate { display: inline-flex; align-items: center; gap: 6px; font-family: var(--num); font-size: 16px; color: var(--muted); }
+.slate-in {
+  width: 64px; min-height: 40px; padding: 0 8px; text-align: center;
+  border-radius: 6px; border: 1px solid var(--hair); background: var(--well); color: var(--text);
+  font-family: var(--num); font-size: 22px; font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+.slate-in::-webkit-outer-spin-button, .slate-in::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.slate-in:focus { border-color: var(--line); outline: none; }
+.slate-in:disabled { opacity: 1; border-color: transparent; background: transparent; }
+.director.rolling .tc { color: var(--rec); }
+
+/* 智子：按下就開錄 */
+.dir-foot { gap: 6px; }
+.sophon {
+  width: 64px; height: 64px; padding: 0; cursor: pointer; background: transparent;
+  transition: border-color 0.3s, transform 0.1s;
+}
+.sophon:hover { border-color: #C9D9EC; }
+.sophon:active { transform: scale(0.96); }
+.sophon-core { width: 12px; height: 12px; transition: background-color 0.3s, transform 0.3s; }
+.director.rolling .sophon { border-color: var(--rec); }
+.director.rolling .sophon-core { background: var(--rec); transform: scale(1.5); border-radius: 3px; }
+.director.arm-stop .sophon { box-shadow: 0 0 0 6px rgba(224, 82, 63, 0.35); }
+.sophon-hint { margin: 0; min-height: 22px; font-size: 14px; color: var(--muted); }
+.director.rolling .sophon-hint { color: var(--warn); }
+
+/* 質子展開：紅線從智子的點展開，包住兩個畫面 */
+.dir-stage { position: relative; }
+.dir-stage::after {
+  content: ''; position: absolute; inset: 6px 10px; pointer-events: none;
+  border: 1px solid var(--rec); border-radius: 6px;
+  clip-path: circle(0% at 50% 100%);
+  transition: clip-path 0.9s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.director.rolling .dir-stage::after { clip-path: circle(150% at 50% 100%); }
+
+/* 監看畫面上的錄影狀態 */
+.mon-rec-dot { display: none; width: 9px; height: 9px; border-radius: 50%; background: var(--rec); align-self: center; }
+.monitor[data-rec='on'] .mon-rec-dot { display: inline-block; }
+.mon-rec { font-family: var(--num); font-variant-numeric: tabular-nums; font-size: 14px; white-space: nowrap; }
+.mon-name { white-space: nowrap; }
+.mon-rec:empty { display: none; }
+.monitor[data-rec='on'] .mon-rec { color: #FF9C8C; }
+.monitor[data-rec='missing'] .mon-label { background: var(--warn); color: #2A1C04; }
+.monitor[data-rec='missing'] .mon-info { color: #4A3510; }
+.monitor[data-rec='saved'] .mon-rec { color: var(--ok); }
+.mon-alert {
+  position: absolute; left: 10px; right: 10px; bottom: 10px; padding: 6px 10px; border-radius: 6px;
+  background: rgba(227, 168, 74, 0.92); color: #2A1C04; font-size: 14px;
+}
+
+/* 組員端：錄影中時上方一條紅線 */
+.crew.rolling .crew-top { border-bottom-color: var(--rec); box-shadow: inset 0 -2px 0 var(--rec); }
+
+/* 演員端：錄影中外圍紅框 + 左上紅點 */
+.rec-mark { position: absolute; inset: 0; z-index: 6; pointer-events: none; display: none; }
+.call[data-rec='on'] .rec-mark { display: block; box-shadow: inset 0 0 0 6px var(--rec); }
+.rec-dot {
+  position: absolute; left: 16px; top: calc(16px + var(--safe-top));
+  width: 20px; height: 20px; border-radius: 50%; background: var(--rec);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.85);
+  animation: rec-blink 1.2s steps(2, jump-none) infinite;
+}
+@keyframes rec-blink { 0% { opacity: 1; } 100% { opacity: 0.35; } }
+.ctl.rec { color: var(--rec); }
+.ctl.rec[aria-pressed='true'] { background: var(--rec); color: #fff; }
+.ctl.rec.armed { box-shadow: 0 0 0 4px rgba(224, 82, 63, 0.45); }
+.call-controls { gap: 14px; flex-wrap: wrap; padding: 0 12px; }
+
+/* 素材面板 */
+.takes-panel {
+  position: fixed; inset: 0; z-index: 20; overflow-y: auto;
+  padding: calc(20px + var(--safe-top)) 18px calc(24px + var(--safe-bottom));
+  background: var(--sky-panel); color: var(--sky-text);
+}
+.takes-panel header { display: flex; align-items: center; justify-content: space-between; }
+.takes-panel .btn.ghost { color: var(--sky-text); border-color: rgba(230,236,247,.2); }
+.takes-free { color: var(--sky-muted); font-size: 14px; margin: 6px 0 12px; }
+.takes-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.take-row { display: grid; gap: 10px; padding: 14px 0; border-top: 1px solid rgba(230,236,247,.12); }
+.take-meta { display: flex; flex-direction: column; min-width: 0; }
+.take-meta strong { font-weight: 500; word-break: break-all; }
+.take-meta span { color: var(--sky-muted); font-size: 14px; }
+.take-actions { display: flex; gap: 10px; }
+.take-actions .btn { flex: 1; min-height: 48px; }
+.takes-empty { color: var(--sky-muted); padding: 20px 0; }
+.gate.ended .btn.ghost.wide { max-width: 360px; margin-top: 0; }
+
 /* 減少動態效果 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  /* 錄影紅點仍要清楚：不閃，但一直亮著 */
+  .rec-dot { opacity: 1; }
 }

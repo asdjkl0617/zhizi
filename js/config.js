@@ -30,6 +30,30 @@ export const CAPTURE = {
   maxBitrate: 2500,
 };
 
+// 錄影規格（Phase 2 先固定；Phase 3 會改成導演在設定面板推送）
+export const RECORD = {
+  fps: 24,                 // 時間軸 24 格
+  videoBitsPerSecond: 8_000_000,
+  audioBitsPerSecond: 192_000,
+  sliceMs: 10_000,         // 每 10 秒寫一段進儲存空間，長鏡頭也不會吃光記憶體
+  maxLongEdge: 1920,       // 畫布最長邊上限
+  // 依序嘗試的檔案格式：iPhone Safari 只支援 mp4，Chrome 兩種都可能
+  mimeTypes: [
+    'video/mp4;codecs=avc1.640028,mp4a.40.2',
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ],
+};
+
+// 導演按下開錄後，多久沒收到演員確認就重送、多久算失敗
+export const REC_ACK = {
+  retryMs: 1500,
+  giveUpMs: 12_000,
+};
+
 // 演員每隔幾毫秒廣播一次自己的狀態給導演與組員
 export const STATUS_INTERVAL_MS = 4000;
 
