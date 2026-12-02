@@ -346,6 +346,7 @@ export class MockNet extends BaseNet {
     this.auto = null;
     this.timers = [];
     this.mockRec = { a: { s: 'idle', id: '', start: 0 }, b: { s: 'idle', id: '', start: 0 } };
+    this.mockCfg = { a: null, b: null };
   }
 
   autoWatch({ prefix, exclude = [], opts = {} }) { this.auto = { prefix, exclude: new Set(exclude), opts }; }
@@ -409,7 +410,7 @@ export class MockNet extends BaseNet {
         if (this.closed) return;
         this.emit('data', {
           uuid: `mock_${role}`, streamID,
-          data: { t: 'status', role, rec: this.#mockRecStatus(role), w: portrait ? 720 : 1280, h: portrait ? 1280 : 720, fps: portrait ? 23.98 : 24, mic: true, viewers: 5, crew: 2, who: ['director', role === 'a' ? 'actor:b' : 'actor:a', 'crew:燈光', 'crew:收音'] },
+          data: { t: 'status', role, rec: this.#mockRecStatus(role), cfg: this.mockCfg[role] || undefined, w: portrait ? 720 : 1280, h: portrait ? 1280 : 720, fps: portrait ? 23.98 : 24, mic: true, viewers: 5, crew: 2, who: ['director', role === 'a' ? 'actor:b' : 'actor:a', 'crew:燈光', 'crew:收音'] },
         });
       };
       tick();
@@ -456,7 +457,9 @@ export class MockNet extends BaseNet {
       } else if (data.c === 'rec.stop') {
         const bytes = Math.round((Date.now() - r.start) * 1000);
         Object.assign(r, { s: 'idle' });
-        reply({ s: 'saved', id: data.id, bytes });
+        reply({ s: 'saved', id: data.id, bytes, name: `S1_T01_${role === 'a' ? '戶外' : '房間'}_模擬.mp4` });
+      } else if (data.c === 'settings.set' && data.s) {
+        this.mockCfg[role] = data.s;
       }
     }
     return true;

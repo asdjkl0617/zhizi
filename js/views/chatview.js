@@ -1,6 +1,6 @@
 // 智子：訊息畫面
 //
-// createActorChat：演員用，SkyTalk 風格的聊天室（全螢幕蓋在通話上，相機和錄影照常進行）
+// createActorChat：演員用，透明浮在通話畫面上（看得到對方的臉，相機和錄影照常進行）
 // createChatViewer：導演、組員用，只能看，導演可以清空
 
 import { el } from '../util.js';
@@ -21,32 +21,44 @@ function bubble(msg, { mine, showName, names }) {
 }
 
 /**
- * 演員的聊天室
+ * 演員的聊天室：透明地浮在通話畫面上，打字時還是看得到對方的臉。
+ * - 收合時：新訊息從畫面下方浮出，6 秒後淡出
+ * - 展開時：顯示最近的訊息和輸入列；輸入列會跟著手機鍵盤往上移
  * @param {ChatBook} book
- * @param {{ partner: string, onClose: Function }} o
+ * @param {{ partner: string, onOpenChange?: Function }} o
  */
-export function createActorChat(book, { partner, onClose }) {
-  const list = el('ol', { class: 'chat-list', 'aria-live': 'polite' });
-  const input = el('textarea', { class: 'chat-input', rows: 1, maxlength: 500, 'aria-label': '訊息', enterkeyhint: 'send' });
-  const send = el('button', { type: 'button', class: 'chat-send', 'aria-label': '傳送' }, sendIcon());
-  const back = el('button', { type: 'button', class: 'chat-back', 'aria-label': '返回通話' }, backIcon());
-  const root = el('section', { class: 'chat-screen', hidden: true, 'aria-label': `和${partner}的訊息` },
-    el('header', { class: 'chat-head' }, back, el('strong', {}, partner)),
-    list,
-    el('div', { class: 'chat-compose' }, input, send),
-  );
+export function createActorChat(book, { partner, onOpenChange }) {
+  const feed = el('ol', { class: 'float-feed', 'aria-live': 'polite', 'aria-label': `和${partner}的訊息` });
+  const input = el('textarea', { class: 'float-input', rows: 1, maxlength: 500, 'aria-label': `傳訊息給${partner}`, enterkeyhint: 'send' });
+  const send = el('button', { type: 'button', class: 'float-send', 'aria-label': '傳送' }, sendIcon());
+  const close = el('button', { type: 'button', class: 'float-close', 'aria-label': '收起訊息' }, closeIcon());
+  const compose = el('div', { class: 'float-compose' }, close, input, send);
+  const root = el('section', { class: 'float-chat' }, feed, compose);
 
   const names = { a: '', b: '' };
-  const render = () => {
-    list.replaceChildren(...book.messages.map((m) => bubble(m, { mine: m.from === book.myRole, showName: false, names })));
+  const FADE_MS = 6000;
+  let open = false;
+
+  const item = (msg, mine, fresh) => {
+    const li = bubble(msg, { mine, showName: false, names });
+    if (fresh && !open) {
+      // 收合時：浮出、6 秒後淡出、再移除
+      li.classList.add('fresh');
+      setTimeout(() => li.classList.add('fade'), FADE_MS);
+      setTimeout(() => { if (!open) li.remove(); }, FADE_MS + 700);
+    }
+    return li;
+  };
+  const scrollEnd = () => requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; });
+  const renderHistory = () => {
+    feed.replaceChildren(...book.messages.slice(-30).map((m) => item(m, m.from === book.myRole, false)));
     scrollEnd();
   };
-  const scrollEnd = () => requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
 
   // 輸入框隨內容長高（最多四行）
   const grow = () => {
     input.style.height = 'auto';
-    input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+    input.style.height = `${Math.min(input.scrollHeight, 110)}px`;
   };
   const submit = () => {
     if (!input.value.trim()) return;
@@ -64,21 +76,47 @@ export function createActorChat(book, { partner, onClose }) {
     }
   });
   send.addEventListener('click', submit);
-  back.addEventListener('click', () => { root.hidden = true; onClose?.(); });
+  close.addEventListener('click', () => api.close());
+
+  // 手機鍵盤跳出來時，把整塊往上推到鍵盤上方
+  const vv = window.visualViewport;
+  const onViewport = () => {
+    if (!vv) return;
+    const covered = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    root.style.setProperty('--kb', `${Math.round(covered)}px`);
+  };
+  vv?.addEventListener('resize', onViewport);
+  vv?.addEventListener('scroll', onViewport);
 
   book.addEventListener('message', (e) => {
-    if (root.hidden) return;
-    list.append(bubble(e.detail.msg, { mine: e.detail.mine, showName: false, names }));
-    scrollEnd();
+    feed.append(item(e.detail.msg, e.detail.mine, true));
+    if (open) scrollEnd();
   });
-  book.addEventListener('clear', render);
+  book.addEventListener('clear', () => { if (open) renderHistory(); else feed.replaceChildren(); });
 
-  return {
+  const api = {
     root,
-    get isOpen() { return !root.hidden; },
-    open() { root.hidden = false; render(); setTimeout(() => input.focus(), 50); },
-    close() { root.hidden = true; },
+    get isOpen() { return open; },
+    open() {
+      open = true;
+      root.classList.add('open');
+      renderHistory();
+      onOpenChange?.(true);
+      setTimeout(() => input.focus(), 50);
+    },
+    close() {
+      open = false;
+      root.classList.remove('open');
+      input.blur();
+      feed.replaceChildren();
+      onOpenChange?.(false);
+    },
+    destroy() {
+      vv?.removeEventListener('resize', onViewport);
+      vv?.removeEventListener('scroll', onViewport);
+    },
   };
+  return api;
 }
 
 /**
@@ -131,6 +169,7 @@ export function createChatViewer(book, { names, canClear = false, onClear, onClo
   };
 }
 
+function closeIcon() { return svg('<path d="M6 6l12 12M18 6L6 18"/>'); }
 function sendIcon() { return svg('<path d="M4 12l16-8-6 16-2-6z"/><path d="M12 14l8-10"/>'); }
 function backIcon() { return svg('<path d="M15 5l-7 7 7 7"/>'); }
 function svg(path) {

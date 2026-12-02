@@ -25,13 +25,37 @@ export function createMonitor({ name, shape = 'landscape', meter = true }) {
   const info = el('span', { class: 'mon-info' });
   const recBadge = el('span', { class: 'mon-rec' });
   const alertBox = el('div', { class: 'mon-alert', role: 'status', hidden: true });
+  // 畫面比例框線：框外變暗，框內就是錄影會留下的範圍
+  const guide = el('div', { class: 'mon-guide', 'aria-hidden': 'true', hidden: true });
   const label = el('div', { class: 'mon-label' }, el('span', { class: 'mon-rec-dot', 'aria-hidden': 'true' }), el('span', { class: 'mon-name' }, name), recBadge, info);
 
   const root = el('figure', { class: `monitor shape-${shape}`, dataset: { state: 'waiting', rec: 'off' } },
-    el('div', { class: 'mon-frame' }, video, stateBox, meterBox, label, alertBox),
+    el('div', { class: 'mon-frame' }, video, guide, stateBox, meterBox, label, alertBox),
   );
 
   let levelMeter = null;
+  let guideRatio = 0;
+  const frame = root.querySelector('.mon-frame');
+  // 依畫面實際顯示的位置（object-fit: contain）算出框線
+  const placeGuide = () => {
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const W = frame.clientWidth;
+    const H = frame.clientHeight;
+    if (!guideRatio || !vw || !vh || !W || !H) { guide.hidden = true; return; }
+    const s = Math.min(W / vw, H / vh);
+    const dw = vw * s;
+    const dh = vh * s;
+    let gw = dw;
+    let gh = dw / guideRatio;
+    if (gh > dh) { gh = dh; gw = dh * guideRatio; }
+    guide.hidden = false;
+    guide.style.width = `${gw}px`;
+    guide.style.height = `${gh}px`;
+    guide.style.left = `${(W - gw) / 2}px`;
+    guide.style.top = `${(H - gh) / 2}px`;
+  };
+  if ('ResizeObserver' in window) new ResizeObserver(placeGuide).observe(frame);
   let raf = 0;
   const tickMeter = () => {
     if (levelMeter && meterBar) {
@@ -70,6 +94,12 @@ export function createMonitor({ name, shape = 'landscape', meter = true }) {
       root.dataset.rec = state;
       recBadge.textContent = text;
     },
+    /** 顯示比例框線；ratio 是寬除以高，0 代表不顯示 */
+    setGuide(ratio) {
+      if (ratio === guideRatio) return;
+      guideRatio = ratio || 0;
+      placeGuide();
+    },
     /** 畫面下方的警告（空字串就隱藏） */
     setAlert(text) {
       alertBox.textContent = text || '';
@@ -95,9 +125,11 @@ export function createMonitor({ name, shape = 'landscape', meter = true }) {
   // 收到畫面的實際尺寸後，自動決定直式或橫式
   video.addEventListener('loadedmetadata', () => {
     if (video.videoWidth && video.videoHeight) api.setShape(video.videoHeight > video.videoWidth ? 'portrait' : 'landscape');
+    placeGuide();
   });
   video.addEventListener('resize', () => {
     if (video.videoWidth && video.videoHeight) api.setShape(video.videoHeight > video.videoWidth ? 'portrait' : 'landscape');
+    placeGuide();
   });
   return api;
 }

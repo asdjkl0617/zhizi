@@ -13,9 +13,12 @@ import { createNet } from '../net.js';
 import { formatElapsed, formatBytes } from '../recorder.js';
 import { el, mount, toast, clock, copyText, cleanText, cleanNumber, randomId, storage } from '../util.js';
 import { createMonitor, describeStatus } from './monitor.js';
-import { SelfMedia, PEER_VIDEO, createRoster, createMediaButtons, broadcastPresence, iconSpeaker, iconChat } from '../meet.js';
+import { SelfMedia, PEER_VIDEO, createRoster, createMediaButtons, broadcastPresence, iconSpeaker, iconChat, svgIcon } from '../meet.js';
 import { ChatBook } from '../chat.js';
 import { createChatViewer } from './chatview.js';
+import { sanitizeSettings, ratioOf, loadDirectorSettings, saveDirectorSettings } from '../settings.js';
+import { createTakeLog, VERDICTS } from '../takelog.js';
+import { createSettingsPanel, createLogPanel } from './panels.js';
 
 export function renderDirector(app, params) {
   document.body.dataset.theme = 'sophon';
@@ -33,7 +36,6 @@ export function renderDirector(app, params) {
 
   // ── 場次與鏡次（每個場次各自記住）──
   const slateKey = `zhizi.slate.${params.room}`;
-  const logKey = `zhizi.log.${params.room}`;
   const savedSlate = storage.get(slateKey, { scene: '1', takeNo: 1 });
   const sceneInput = el('input', { class: 'slate-in', type: 'text', inputmode: 'text', maxlength: 6, value: savedSlate.scene, 'aria-label': '場次', autocomplete: 'off' });
   const takeInput = el('input', { class: 'slate-in', type: 'number', min: 1, max: 999, value: savedSlate.takeNo, 'aria-label': '鏡次' });
@@ -46,6 +48,8 @@ export function renderDirector(app, params) {
   const netChip = el('span', { class: 'chip', dataset: { tone: 'wait' } }, '連線中');
   const watchers = el('span', { class: 'watchers' }, '');
   const linksButton = el('button', { type: 'button', class: 'btn ghost' }, '邀請連結');
+  const logButton = el('button', { type: 'button', class: 'btn ghost' }, '場記');
+  const settingsButton = el('button', { type: 'button', class: 'btn ghost' }, '錄影設定');
 
   const top = el('header', { class: 'dir-top' },
     el('div', { class: 'dir-title' }, el('strong', {}, params.name || '未命名場次'), netChip),
@@ -54,7 +58,7 @@ export function renderDirector(app, params) {
       el('label', { class: 'slate' }, el('span', {}, '鏡'), takeInput),
       tc,
     ),
-    el('div', { class: 'dir-right' }, watchers, linksButton),
+    el('div', { class: 'dir-right' }, watchers, logButton, settingsButton, linksButton),
   );
 
   // ── 智子：開錄／停錄 ──
@@ -68,19 +72,111 @@ export function renderDirector(app, params) {
   const speakerTool = el('button', { type: 'button', class: 'tool off', 'aria-pressed': 'false', 'aria-label': '喇叭（關）' }, iconSpeaker(false));
   const chatTool = el('button', { type: 'button', class: 'tool neutral', 'aria-label': '演員的訊息' }, iconChat(), el('span', { class: 'tool-badge', hidden: true }));
 
+  // 打點（錄影中才出現）、同步標記
+  const markTool = el('button', { type: 'button', class: 'tool neutral mark-tool', 'aria-label': '打點', hidden: true }, iconFlag());
+  const syncTool = el('button', { type: 'button', class: 'tool neutral', 'aria-label': '同步標記（閃白加嗶聲）' }, iconBolt());
+  // 停錄後的快速判定
+  const verdictBar = el('div', { class: 'verdict-bar', hidden: true, role: 'group', 'aria-label': '這一鏡的判定' });
+
   const people = el('div', { class: 'people', 'aria-label': '導演和組員' });
   const stage = el('section', { class: 'dir-stage' }, monA.root, monB.root);
   const whoList = el('ul', { class: 'who-list' });
   const linksSheet = buildLinksSheet(params, whoList);
   const foot = el('footer', { class: 'dir-foot' },
     el('div', { class: 'tools left' }, micTool, camTool),
-    el('div', { class: 'sophon-wrap' }, sophon, sophonHint),
-    el('div', { class: 'tools right' }, speakerTool, chatTool),
+    el('div', { class: 'sophon-wrap' }, verdictBar, sophon, sophonHint),
+    el('div', { class: 'tools right' }, markTool, syncTool, speakerTool, chatTool),
   );
   const root = el('div', { class: 'director' }, top, el('div', { class: 'dir-body' }, stage, people), foot, linksSheet);
   mount(app, root);
 
   linksButton.addEventListener('click', () => { linksSheet.hidden = !linksSheet.hidden; });
+
+  // ── 場記與錄影設定 ──
+  const names = { a: params.nameA, b: params.nameB };
+  const takeLog = createTakeLog(params.room);
+  const pendingFiles = {}; // 檔名比場記先到時先放這裡：id → { a:[], b:[] }
+  const dset = loadDirectorSettings(params.room);
+  const settingsPanel = createSettingsPanel({
+    initial: dset,
+    names,
+    onApply: (targetRoles, settings) => {
+      for (const r of targetRoles) { dset[r] = settings; pushSettings(r); }
+      saveDirectorSettings(params.room, dset);
+    },
+    onAutoSync: (on) => { dset.autoSync = on; saveDirectorSettings(params.room, dset); },
+    onClose: () => root.classList.remove('panel-open'),
+  });
+  const logPanel = createLogPanel(takeLog, { names, sessionName: params.name, onClose: () => root.classList.remove('panel-open') });
+
+  // 側邊面板一次只開一個
+  let openPanel = null;
+  function togglePanel(panel) {
+    const panels = [settingsPanel, logPanel, viewerRef.current].filter(Boolean);
+    for (const p of panels) if (p !== panel) p.close();
+    const open = panel.toggle();
+    openPanel = open ? panel : null;
+    root.classList.toggle('panel-open', open);
+    return open;
+  }
+  const viewerRef = { current: null };
+  settingsButton.addEventListener('click', () => togglePanel(settingsPanel));
+  logButton.addEventListener('click', () => togglePanel(logPanel));
+
+  /** 推送設定給某位演員；直到演員回報的設定一致為止（最多 12 秒） */
+  const pushTimers = {};
+  function pushSettings(role) {
+    clearInterval(pushTimers[role]);
+    const want = JSON.stringify(dset[role]);
+    const t0 = Date.now();
+    const tick = () => {
+      const got = actorCfg[role] ? JSON.stringify(actorCfg[role].cfg) : '';
+      if (got === want || actorCfg[role]?.pend) { clearInterval(pushTimers[role]); return; }
+      if (Date.now() - t0 > 12_000) {
+        clearInterval(pushTimers[role]);
+        toast(`${names[role]} 沒有回應設定，請確認那台裝置有連上。`, { tone: 'error', ms: 6000 });
+        return;
+      }
+      net.send(makeDirectorCommand(params.key, 'settings.set', { s: dset[role] }), { streamID: sidOf[role] });
+    };
+    tick();
+    pushTimers[role] = setInterval(tick, 2000);
+  }
+  const actorCfg = {}; // 演員回報的設定與實際值
+
+  /** 同步標記：兩位演員畫面閃白並嗶一聲 */
+  function sendSync() {
+    const id = roll?.id || '';
+    for (const r of roles) net.send(makeDirectorCommand(params.key, 'sync', { id }), { streamID: sidOf[r] });
+    if (roll) roll.synced = Date.now() - roll.startedAt;
+    toast('已送出同步標記');
+  }
+  syncTool.addEventListener('click', sendSync);
+
+  // 打點：記下這一鏡的經過時間
+  markTool.addEventListener('click', () => {
+    if (!roll) return;
+    const ms = Date.now() - roll.startedAt;
+    roll.marks.push(ms);
+    toast(`已打點 ${formatElapsed(ms)}`);
+  });
+
+  /** 停錄後顯示「好、NG、保留」，10 秒後自動收起 */
+  let verdictTimer = null;
+  function showVerdict(id) {
+    verdictBar.replaceChildren(...VERDICTS.map(([v, text]) => {
+      const b = el('button', { type: 'button', class: `btn small verdict-${v}` }, text);
+      b.addEventListener('click', () => {
+        takeLog.update(id, { verdict: v });
+        verdictBar.hidden = true;
+        toast(`已標記為「${text}」`);
+      });
+      return b;
+    }));
+    verdictBar.hidden = false;
+    clearTimeout(verdictTimer);
+    verdictTimer = setTimeout(() => { verdictBar.hidden = true; }, 10_000);
+  }
 
   // ── 連線 ──
   const net = createNet(params, 'director');
@@ -116,9 +212,10 @@ export function renderDirector(app, params) {
       for (const role of roles) net.send(makeDirectorCommand(params.key, 'chat.clear'), { streamID: sidOf[role] });
       toast('已請兩位演員清空訊息');
     },
-    onClose: () => root.classList.remove('chat-open'),
+    onClose: () => root.classList.remove('panel-open'),
   });
-  root.append(viewer.root);
+  root.append(viewer.root, settingsPanel.root, logPanel.root);
+  viewerRef.current = viewer;
   let unread = 0;
   const badge = chatTool.querySelector('.tool-badge');
   book.addEventListener('message', () => {
@@ -128,8 +225,7 @@ export function renderDirector(app, params) {
     badge.textContent = unread > 9 ? '9+' : String(unread);
   });
   chatTool.addEventListener('click', () => {
-    const open = viewer.toggle();
-    root.classList.toggle('chat-open', open);
+    const open = togglePanel(viewer);
     if (open) { unread = 0; badge.hidden = true; }
   });
   // 定期告訴大家自己的鏡頭、麥克風狀態（新加入的人才知道）
@@ -159,6 +255,12 @@ export function renderDirector(app, params) {
       whoOf[role] = safe.who;
       if (safe.rec) actorRec[role] = { ...safe.rec, at: Date.now() };
       monOf[role].setInfo(describeStatus({ ...safe, free: safe.rec?.free }));
+      // 錄影設定：比例框線、設定面板的狀態
+      if (safe.cfg) {
+        actorCfg[role] = { cfg: safe.cfg, pend: safe.pend };
+        monOf[role].setGuide(ratioOf(safe.cfg.ar));
+      }
+      settingsPanel.setState(role, { cfg: safe.cfg, pend: safe.pend, w: safe.w, h: safe.h, fps: safe.fps, recW: safe.rec?.w, recH: safe.rec?.h });
       updateWatchers();
       refreshRecUi();
     } else if (d.t === 'rec') {
@@ -168,6 +270,13 @@ export function renderDirector(app, params) {
       const prev = actorRec[role] || {};
       if (s === 'recording') actorRec[role] = { ...prev, s: 'recording', id, el: 0, err: '', at: Date.now() };
       else if (s === 'stopped' || s === 'saved') actorRec[role] = { ...prev, s: 'idle', at: Date.now(), lastSaved: s === 'saved' ? { id, bytes: cleanNumber(d.bytes, 0, 1e12) } : prev.lastSaved };
+      // 記下這一鏡的檔名（場記用）
+      if (s === 'saved' && id && typeof d.name === 'string') {
+        if (!takeLog.addFile(id, role, d.name)) {
+          pendingFiles[id] = pendingFiles[id] || { a: [], b: [] };
+          pendingFiles[id][role].push(cleanText(d.name, 80));
+        }
+      }
       else if (s === 'failed') actorRec[role] = { ...prev, s: 'idle', err: cleanText(d.err, 80), at: Date.now() };
       refreshRecUi();
     }
@@ -204,13 +313,18 @@ export function renderDirector(app, params) {
       toast('開錄了，你的麥克風已自動關閉');
     }
     const take = { id: randomId(12), scene: cleanText(sceneInput.value, 6) || '1', takeNo: cleanNumber(takeInput.value, 1, 999) || 1 };
-    roll = { ...take, startedAt: Date.now(), phase: 'starting', confirmed: {}, failed: {} };
+    roll = { ...take, startedAt: Date.now(), phase: 'starting', confirmed: {}, failed: {}, marks: [] };
     root.classList.add('rolling');
+    markTool.hidden = false;
+    verdictBar.hidden = true;
     sophon.setAttribute('aria-label', '停止錄影');
     sceneInput.disabled = true;
     takeInput.disabled = true;
     sendUntil('rec.start', { take }, (role) => actorRec[role]?.s === 'recording' && actorRec[role]?.id === take.id, () => {
-      if (roll) roll.phase = 'rolling';
+      if (!roll) return;
+      roll.phase = 'rolling';
+      // 兩台都確認在錄了，自動送一次同步標記
+      if (dset.autoSync) setTimeout(() => { if (roll) sendSync(); }, 600);
     });
     refreshRecUi();
   }
@@ -222,12 +336,15 @@ export function renderDirector(app, params) {
     const id = roll.id;
     sendUntil('rec.stop', { id }, (role) => actorRec[role]?.s === 'idle' || (actorRec[role]?.id && actorRec[role].id !== id), (failed) => {
       // 記錄這一鏡
-      const log = storage.get(logKey, []);
-      log.push({
+      takeLog.upsert({
         id, scene: roll.scene, takeNo: roll.takeNo, start: roll.startedAt, stop: roll.stoppedAt,
         result: Object.fromEntries(roles.map((r) => [r, roll.failed[r] ? 'failed' : 'ok'])),
+        marks: roll.marks,
+        files: pendingFiles[id] || { a: [], b: [] },
       });
-      storage.set(logKey, log.slice(-500));
+      delete pendingFiles[id];
+      markTool.hidden = true;
+      showVerdict(id);
       if (failed.length) toast(`${failed.map((r) => nameOf[r]).join('、')} 沒有回應停錄指令，可能還在錄，請到現場確認。`, { tone: 'error', ms: 8000 });
       // 下一鏡
       takeInput.value = String((cleanNumber(takeInput.value, 1, 999) || 1) + 1);
@@ -359,6 +476,8 @@ export function renderDirector(app, params) {
     clearInterval(uiTimer);
     clearInterval(loop);
     clearInterval(presenceTimer);
+    Object.values(pushTimers).forEach(clearInterval);
+    clearTimeout(verdictTimer);
     roster.destroy();
     selfMedia.stop();
     window.removeEventListener('beforeunload', beforeUnload);
@@ -410,6 +529,8 @@ function sanitizeStatus(d) {
     free: d.rec.free === null ? null : cleanNumber(d.rec.free, 0, 10_000_000),
     err: cleanText(d.rec.err, 80),
     bg: d.rec.bg === true,
+    w: cleanNumber(d.rec.w, 0, 8192),
+    h: cleanNumber(d.rec.h, 0, 8192),
   } : null;
   return {
     w: cleanNumber(d.w, 1, 8192),
@@ -419,5 +540,10 @@ function sanitizeStatus(d) {
     crew: cleanNumber(d.crew, 0, 80),
     who: Array.isArray(d.who) ? d.who.slice(0, 12).map((x) => cleanText(x, 24)) : [],
     rec,
+    cfg: d.cfg && typeof d.cfg === 'object' ? sanitizeSettings(d.cfg) : null,
+    pend: d.pend === true,
   };
 }
+
+function iconFlag() { return svgIcon('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'); }
+function iconBolt() { return svgIcon('<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>'); }

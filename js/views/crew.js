@@ -9,6 +9,7 @@ import { el, mount, toast, storage, cleanText, cleanNumber, randomId } from '../
 import { SelfMedia, PEER_VIDEO, createRoster, createMediaButtons, broadcastPresence, iconSpeaker, iconChat } from '../meet.js';
 import { ChatBook } from '../chat.js';
 import { createChatViewer } from './chatview.js';
+import { sanitizeSettings, ratioOf } from '../settings.js';
 import { createMonitor, describeStatus } from './monitor.js';
 
 export function renderCrew(app, params) {
@@ -111,7 +112,7 @@ function startCrew(app, params, crewName) {
 
   // ── 演員的訊息 ──
   const book = new ChatBook({ room: params.room, myRole: null, net });
-  const viewer = createChatViewer(book, { names: { a: params.nameA, b: params.nameB }, onClose: () => root.classList.remove('chat-open') });
+  const viewer = createChatViewer(book, { names: { a: params.nameA, b: params.nameB }, onClose: () => root.classList.remove('panel-open') });
   root.append(viewer.root);
   let unread = 0;
   const badge = chatTool.querySelector('.tool-badge');
@@ -123,7 +124,7 @@ function startCrew(app, params, crewName) {
   });
   chatTool.addEventListener('click', () => {
     const open = viewer.toggle();
-    root.classList.toggle('chat-open', open);
+    root.classList.toggle('panel-open', open);
     if (open) { unread = 0; badge.hidden = true; }
   });
   const presenceTimer = setInterval(() => broadcastPresence(net, selfMedia), 8000);
@@ -143,6 +144,8 @@ function startCrew(app, params, crewName) {
     mon?.setInfo(describeStatus({
       w: cleanNumber(d.w, 1, 8192), h: cleanNumber(d.h, 1, 8192), fps: cleanNumber(d.fps, 1, 240), mic: d.mic !== false,
     }));
+    // 導演設定的畫面比例框線
+    if (d.cfg && typeof d.cfg === 'object') mon?.setGuide(ratioOf(sanitizeSettings(d.cfg).ar));
     // 錄影中：組員也要知道，現場才會安靜
     const recording = d.rec?.s === 'recording';
     const wasRolling = Object.values(recOf).some(Boolean);

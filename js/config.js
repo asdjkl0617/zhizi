@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.3.0', // Phase 3a
+  version: '0.4.0', // Phase 3b
 };
 
 // VDO.Ninja 連線設定

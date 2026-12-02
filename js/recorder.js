@@ -51,8 +51,10 @@ export class Recorder extends EventTarget {
    * 開始錄影。
    * @param {MediaStream} stream 相機串流（不會被改動）
    * @param {{ id: string, name: string }} meta 鏡頭編號與檔名（不含副檔名）
+   * @param {object} [options] 這一鏡的規格（格率、位元率、裁切比例、鏡像…），見 settings.js 的 recorderOptions
    */
-  async start(stream, meta) {
+  async start(stream, meta, options) {
+    if (options) this.opt = { ...RECORD, ...options };
     if (this.state !== 'idle') throw new Error('已經在錄影');
     if (typeof MediaRecorder === 'undefined') throw new Error('這個瀏覽器不支援錄影');
     const videoTrack = stream?.getVideoTracks?.()[0];
@@ -106,6 +108,8 @@ export class Recorder extends EventTarget {
       width: this.canvas?.width || videoTrack.getSettings?.().width || 0,
       height: this.canvas?.height || videoTrack.getSettings?.().height || 0,
       fps: this.opt.fps,
+      crop: this.opt.cropRatio || 0,
+      mirror: !!this.opt.mirror,
       startedAt: Date.now(),
       stoppedAt: 0,
       lastChunkAt: 0,
@@ -161,9 +165,17 @@ export class Recorder extends EventTarget {
     for (let i = 0; i < 50 && !(video.videoWidth && video.videoHeight); i++) await sleep(40);
     if (!video.videoWidth || !video.videoHeight) throw new Error('拿不到畫面尺寸');
 
-    // 依實際看到的方向決定畫布尺寸，最長邊不超過上限
-    let w = video.videoWidth;
-    let h = video.videoHeight;
+    // 依實際看到的方向決定畫布尺寸；有裁切比例時取畫面中央那一塊；最長邊不超過上限
+    const ratio = this.opt.cropRatio || 0;
+    const cropOf = (vw, vh) => {
+      if (!ratio) return { sx: 0, sy: 0, sw: vw, sh: vh };
+      if (vw / vh > ratio) { const sw = vh * ratio; return { sx: (vw - sw) / 2, sy: 0, sw, sh: vh }; }
+      const sh = vw / ratio;
+      return { sx: 0, sy: (vh - sh) / 2, sw: vw, sh };
+    };
+    const first = cropOf(video.videoWidth, video.videoHeight);
+    let w = first.sw;
+    let h = first.sh;
     const scale = Math.min(1, this.opt.maxLongEdge / Math.max(w, h));
     w = Math.round((w * scale) / 2) * 2;
     h = Math.round((h * scale) / 2) * 2;
@@ -186,6 +198,9 @@ export class Recorder extends EventTarget {
       canvasTrack = canvasStream.getVideoTracks()[0];
     }
 
+    // 錄影也要鏡像時，整張畫布左右翻轉
+    if (this.opt.mirror) { ctx.translate(w, 0); ctx.scale(-1, 1); }
+
     const frameMs = 1000 / this.opt.fps;
     let next = performance.now();
     const draw = () => {
@@ -193,12 +208,13 @@ export class Recorder extends EventTarget {
       const vw = video.videoWidth;
       const vh = video.videoHeight;
       if (vw && vh) {
-        // 畫面方向中途改變時，等比縮放置中，不會變形
-        const s = Math.min(w / vw, h / vh);
-        const dw = vw * s;
-        const dh = vh * s;
-        if (dw < w || dh < h) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); }
-        try { ctx.drawImage(video, (w - dw) / 2, (h - dh) / 2, dw, dh); } catch { /* 單格失敗略過 */ }
+        // 先依比例取中央，再等比縮放置中（畫面方向中途改變時不會變形）
+        const c = cropOf(vw, vh);
+        const s = Math.min(w / c.sw, h / c.sh);
+        const dw = c.sw * s;
+        const dh = c.sh * s;
+        if (dw < w - 1 || dh < h - 1) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); }
+        try { ctx.drawImage(video, c.sx, c.sy, c.sw, c.sh, (w - dw) / 2, (h - dh) / 2, dw, dh); } catch { /* 單格失敗略過 */ }
       }
       if (manual) { try { canvasTrack.requestFrame(); } catch { /* 忽略 */ } }
       // 以「預定時間」累加，不會越跑越慢

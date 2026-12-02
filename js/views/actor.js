@@ -14,7 +14,8 @@
 import { ROLE, STORE, CAPTURE, STATUS_INTERVAL_MS, streamIdOf } from '../config.js';
 import { acceptDirectorCommand } from '../links.js';
 import { createNet } from '../net.js';
-import { openCamera, listDevices, describeMediaError, trackInfo, stopStream, keepScreenOn } from '../media.js';
+import { openCamera, listDevices, describeMediaError, trackInfo, stopStream, keepScreenOn, videoConstraints, audioConstraints, unlockAudio, beep } from '../media.js';
+import { loadSettings, saveSettings, sanitizeSettings, needsNewCapture, recorderOptions } from '../settings.js';
 import { Recorder, takeFileBase } from '../recorder.js';
 import { listTakes, markInterrupted, freeSpaceMB, askPersist } from '../store.js';
 import { ChatBook } from '../chat.js';
@@ -28,7 +29,8 @@ export function renderActor(app, params, role) {
   document.title = 'SkyTalk';
   const me = role === ROLE.A ? params.nameA : params.nameB;
   const partner = role === ROLE.A ? params.nameB : params.nameA;
-  const ctx = { app, params, role, me, partner, stream: null, cleanup: [] };
+  // 錄影設定：導演推送過的會存在這台裝置，重新整理後沿用
+  const ctx = { app, params, role, me, partner, stream: null, cleanup: [], settings: loadSettings(params.room, role) };
   showGate(ctx);
   return () => runCleanup(ctx);
 }
@@ -69,7 +71,7 @@ async function showGate(ctx) {
     join.disabled = true;
     stopStream(ctx.stream);
     try {
-      ctx.stream = await openCamera({ videoDeviceId, audioDeviceId });
+      ctx.stream = await openCamera({ videoDeviceId, audioDeviceId, settings: ctx.settings });
       ctx.devices = { videoDeviceId, audioDeviceId };
       preview.srcObject = ctx.stream;
       preview.play().catch(() => {});
@@ -94,7 +96,8 @@ async function showGate(ctx) {
   });
   retry.addEventListener('click', () => open());
   join.addEventListener('click', () => {
-    // 在使用者點擊的當下先「解鎖」聲音播放（iPhone 需要）
+    // 在使用者點擊的當下先「解鎖」聲音播放（iPhone 需要），同步標記的嗶聲也靠這一下
+    unlockAudio();
     const remote = el('video', { class: 'call-remote', autoplay: true, playsinline: true });
     remote.muted = false;
     remote.play().catch(() => {});
@@ -137,10 +140,10 @@ function showCall(ctx, remote) {
   const camLost = el('button', { type: 'button', class: 'call-soundtap', hidden: true }, '相機中斷了，點一下重新開啟');
   // 錄影標示：外圍紅框 + 左上紅點（純圖形，沒有文字）
   const recMark = el('div', { class: 'rec-mark', role: 'img', 'aria-label': '錄影中' }, el('span', { class: 'rec-dot' }));
+  // 同步標記：整個畫面閃白（照亮演員的臉，給 GoPro 對時）
+  const flash = el('div', { class: 'sync-flash', 'aria-hidden': 'true' });
   // 導演、組員的小畫面（錄影時隱藏）
   const strip = el('div', { class: 'call-strip', 'aria-label': '導演和組員' });
-  // 收到訊息的通知（像手機推播）
-  const notice = el('button', { type: 'button', class: 'call-notice', hidden: true });
 
   // 控制列（點螢幕才出現）
   const micBtn = el('button', { type: 'button', class: 'ctl', 'aria-pressed': 'false', 'aria-label': '麥克風' }, iconMic());
@@ -163,10 +166,17 @@ function showCall(ctx, remote) {
 
   // ── 訊息 ──
   const book = new ChatBook({ room: params.room, myRole: role, net });
-  const chat = createActorChat(book, { partner: ctx.partner, onClose: () => updateBadge() });
+  const chat = createActorChat(book, {
+    partner: ctx.partner,
+    onOpenChange: (open) => {
+      root.classList.toggle('chatting', open);
+      if (open) { unread = 0; root.classList.remove('show-controls'); }
+      updateBadge();
+    },
+  });
 
   const root = el('div', { class: 'call', dataset: { partner: 'waiting', rec: 'off' } },
-    remote, waiting, strip, self, recMark, banner, notice, soundTap, camLost, controls, chat.root, takesPanel.root);
+    remote, waiting, strip, self, recMark, banner, soundTap, camLost, chat.root, controls, takesPanel.root, flash);
   mount(ctx.app, root);
 
   const roster = createRoster({ net, room: params.room, container: strip });
@@ -180,13 +190,13 @@ function showCall(ctx, remote) {
     hideTimer = setTimeout(() => root.classList.remove('show-controls'), 3000);
   };
   root.addEventListener('click', (e) => {
-    if (e.target.closest('button') || e.target.closest('.takes-panel') || e.target.closest('.chat-screen')) return;
+    if (e.target.closest('button') || e.target.closest('.takes-panel') || e.target.closest('.float-chat')) return;
+    if (chat.isOpen) return; // 打字時點畫面不叫出控制列
     showControls();
   });
 
-  // ── 訊息：未讀數、通知 ──
+  // ── 訊息：新訊息會自己浮出來；未讀數顯示在控制列的對話圖示 ──
   let unread = 0;
-  let noticeTimer = null;
   function updateBadge() {
     if (chat.isOpen) unread = 0;
     const badge = chatBtn.querySelector('.ctl-badge');
@@ -197,18 +207,8 @@ function showCall(ctx, remote) {
     if (e.detail.mine || chat.isOpen) return;
     unread += 1;
     updateBadge();
-    notice.replaceChildren(el('strong', {}, ctx.partner), el('span', {}, e.detail.msg.text.split('\n')[0].slice(0, 60)));
-    notice.hidden = false;
-    clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { notice.hidden = true; }, 4000);
   });
-  notice.addEventListener('click', () => { notice.hidden = true; openChat(); });
-  chatBtn.addEventListener('click', () => openChat());
-  function openChat() {
-    chat.open();
-    unread = 0;
-    updateBadge();
-  }
+  chatBtn.addEventListener('click', () => chat.open());
 
   // ── 防止螢幕關掉 ──
   const wake = keepScreenOn();
@@ -235,6 +235,27 @@ function showCall(ctx, remote) {
   let lastScene = '';
   let localCount = 0;
   let currentMeta = null; // 目前這一鏡（分段時沿用）
+  let pendingSettings = null; // 錄影中收到、等停錄才套用的設定
+
+  /** 套用導演推送的錄影設定（需要時重開相機或麥克風，通話不中斷） */
+  async function applySettings(next) {
+    const prev = ctx.settings;
+    ctx.settings = next;
+    saveSettings(params.room, role, next);
+    const need = needsNewCapture(prev, next);
+    if (need.video) await swapVideo({ facingMode: isPhone() ? facing : null });
+    if (need.audio) await swapAudio();
+    sendStatus();
+  }
+
+  /** 同步標記：閃白 0.16 秒，同時嗶一聲 */
+  function syncMark() {
+    beep();
+    flash.classList.remove('on');
+    void flash.offsetWidth; // 重新觸發動畫
+    flash.classList.add('on');
+    setTimeout(() => flash.classList.remove('on'), 400);
+  }
 
   recorder.addEventListener('state', (e) => {
     const on = e.detail.state === 'recording' || e.detail.state === 'stopping';
@@ -242,6 +263,12 @@ function showCall(ctx, remote) {
     recBtn.setAttribute('aria-pressed', String(on));
     setFocus(on);
     sendStatus();
+    // 錄影中收到的設定，停錄後才套用
+    if (e.detail.state === 'idle' && pendingSettings) {
+      const next = pendingSettings;
+      pendingSettings = null;
+      applySettings(next);
+    }
   });
   recorder.addEventListener('error', (e) => {
     recError = e.detail.message;
@@ -253,7 +280,7 @@ function showCall(ctx, remote) {
     if (memory?.length) memoryChunks.set(take.id, memory);
     await refreshStorageInfo();
     sendStatus();
-    net.send({ t: 'rec', role, s: 'saved', id: take.ref || take.id, bytes: take.bytes, dur: take.stoppedAt - take.startedAt });
+    net.send({ t: 'rec', role, s: 'saved', id: take.ref || take.id, bytes: take.bytes, dur: take.stoppedAt - take.startedAt, name: `${take.name}.${take.ext}` });
     if (takesPanel.isOpen) takesPanel.refresh();
     // 電腦（房間的 Mac）停錄後自動下載；手機要到「素材」手動存，避免跳出分享選單打斷表演
     if (!isPhone()) {
@@ -292,7 +319,7 @@ function showCall(ctx, remote) {
         takeNo: meta.takeNo,
         role,
         name: takeFileBase({ scene: meta.scene, takeNo: meta.takeNo, name: ctx.me }),
-      });
+      }, recorderOptions(ctx.settings));
     } catch (err) {
       recError = `沒辦法開始錄影：${err.message}`;
       toast(recError, { tone: 'error', ms: 6000 });
@@ -315,7 +342,7 @@ function showCall(ctx, remote) {
         takeNo: meta.takeNo,
         role,
         name: `${takeFileBase({ scene: meta.scene, takeNo: meta.takeNo, name: ctx.me })}_${meta.part}`,
-      });
+      }, recorderOptions(ctx.settings));
     } catch (err) {
       recError = `分段後沒辦法繼續錄影：${err.message}`;
       sendStatus();
@@ -380,6 +407,20 @@ function showCall(ctx, remote) {
       case 'chat.clear':
         book.clear(Date.now());
         break;
+      case 'sync':
+        syncMark();
+        reply({ s: 'synced', id: typeof d.id === 'string' ? d.id.slice(0, 24) : '' });
+        break;
+      case 'settings.set': {
+        const next = sanitizeSettings(d.s);
+        if (recorder.state !== 'idle') {
+          pendingSettings = next;
+          sendStatus();
+        } else {
+          await applySettings(next);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -415,7 +456,12 @@ function showCall(ctx, remote) {
         err: cleanText(recError, 80),
         bg: document.visibilityState !== 'visible',
         part: recorder.take?.part || 1,
+        // 這一鏡實際錄出來的尺寸
+        w: recorder.state !== 'idle' ? recorder.take?.width || 0 : 0,
+        h: recorder.state !== 'idle' ? recorder.take?.height || 0 : 0,
       },
+      cfg: ctx.settings,
+      pend: !!pendingSettings,
     });
   }
   const statusTimer = setInterval(sendStatus, STATUS_INTERVAL_MS);
@@ -476,9 +522,8 @@ function showCall(ctx, remote) {
   async function swapVideo(opts) {
     const oldTrack = ctx.stream?.getVideoTracks()[0];
     try {
-      const base = ctx.devices?.videoDeviceId && !opts.facingMode ? { deviceId: { exact: ctx.devices.videoDeviceId } } : opts;
       const fresh = await navigator.mediaDevices.getUserMedia({
-        video: { ...base, width: { ideal: CAPTURE.width }, height: { ideal: CAPTURE.height }, frameRate: { ideal: CAPTURE.frameRate, max: 30 } },
+        video: videoConstraints({ videoDeviceId: ctx.devices?.videoDeviceId, facingMode: opts.facingMode, settings: ctx.settings }),
       });
       const newTrack = fresh.getVideoTracks()[0];
       watchTrack(newTrack);
@@ -505,10 +550,7 @@ function showCall(ctx, remote) {
     const oldTrack = ctx.stream?.getAudioTracks()[0];
     try {
       const fresh = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          deviceId: ctx.devices?.audioDeviceId ? { exact: ctx.devices.audioDeviceId } : undefined,
-          echoCancellation: true, noiseSuppression: false, autoGainControl: false,
-        },
+        audio: audioConstraints(ctx.devices?.audioDeviceId, ctx.settings),
       });
       const newTrack = fresh.getAudioTracks()[0];
       newTrack.enabled = oldTrack ? oldTrack.enabled : true;
@@ -532,7 +574,7 @@ function showCall(ctx, remote) {
     });
   }
   watchTrack(ctx.stream.getVideoTracks()[0]);
-  camLost.addEventListener('click', () => swapVideo({ facingMode: facing }));
+  camLost.addEventListener('click', () => swapVideo({ facingMode: isPhone() ? facing : null }));
 
   let recovering = false;
   async function recover() {
@@ -543,7 +585,7 @@ function showCall(ctx, remote) {
       const v = ctx.stream?.getVideoTracks()[0];
       const a = ctx.stream?.getAudioTracks()[0];
       let fixed = false;
-      if (dead(v)) fixed = (await swapVideo({ facingMode: facing })) || fixed;
+      if (dead(v)) fixed = (await swapVideo({ facingMode: isPhone() ? facing : null })) || fixed;
       if (dead(a) || (recorder.state === 'recording' && !recorder.audioAlive)) fixed = (await swapAudio()) || fixed;
       if (fixed) toast('相機和麥克風已重新開啟');
       sendStatus();
@@ -576,7 +618,7 @@ function showCall(ctx, remote) {
     showEnded(ctx);
   });
 
-  ctx.cleanup.push(() => { roster.destroy(); net.close(); stopStream(ctx.stream); });
+  ctx.cleanup.push(() => { chat.destroy(); roster.destroy(); net.close(); stopStream(ctx.stream); });
 
   // ── 開始連線 ──
   (async () => {

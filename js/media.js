@@ -6,20 +6,17 @@ import { CAPTURE } from './config.js';
  * 開啟相機與麥克風。
  * 先用理想規格要求，失敗時逐步放寬，盡量不要讓演員卡在「開不了相機」。
  */
-export async function openCamera({ videoDeviceId, audioDeviceId, facingMode = 'user' } = {}) {
+export async function openCamera({ videoDeviceId, audioDeviceId, facingMode = 'user', settings = null } = {}) {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw Object.assign(new Error('insecure'), { name: 'InsecureContext' });
   }
-  const audio = {
-    deviceId: audioDeviceId ? { exact: audioDeviceId } : undefined,
-    echoCancellation: true, // 演員之間是真的在通話，一定要開，不然會回音
-    noiseSuppression: false,
-    autoGainControl: false,
-  };
+  const audio = audioConstraints(audioDeviceId, settings);
+  const size = settings ? (settings.res === 720 ? { width: 1280, height: 720 } : { width: 1920, height: 1080 }) : { width: CAPTURE.width, height: CAPTURE.height };
+  const fps = settings ? Math.min(30, Math.round(settings.fps)) : CAPTURE.frameRate;
   const videoBase = videoDeviceId ? { deviceId: { exact: videoDeviceId } } : { facingMode };
   const attempts = [
-    { ...videoBase, width: { ideal: CAPTURE.width }, height: { ideal: CAPTURE.height }, frameRate: { ideal: CAPTURE.frameRate, max: 30 } },
-    { ...videoBase, width: { ideal: CAPTURE.width }, height: { ideal: CAPTURE.height } },
+    { ...videoBase, width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: fps, max: 30 } },
+    { ...videoBase, width: { ideal: size.width }, height: { ideal: size.height } },
     videoBase,
   ];
   let lastError = null;
@@ -33,6 +30,59 @@ export async function openCamera({ videoDeviceId, audioDeviceId, facingMode = 'u
     }
   }
   throw lastError;
+}
+
+/** 麥克風的處理設定（回音消除、降噪、自動增益） */
+export function audioConstraints(audioDeviceId, settings) {
+  return {
+    deviceId: audioDeviceId ? { exact: audioDeviceId } : undefined,
+    // 演員之間是真的在通話，回音消除預設要開，不然會回音
+    echoCancellation: settings ? settings.ec : true,
+    noiseSuppression: settings ? settings.ns : false,
+    autoGainControl: settings ? settings.agc : false,
+  };
+}
+
+/** 相機的規格（給重新開相機用） */
+export function videoConstraints({ videoDeviceId, facingMode = null, settings }) {
+  const size = settings?.res === 720 ? { width: 1280, height: 720 } : { width: 1920, height: 1080 };
+  const fps = settings ? Math.min(30, Math.round(settings.fps)) : CAPTURE.frameRate;
+  // 指定了鏡頭方向就用方向（手機換前後鏡頭）；否則用演員選的那顆相機
+  const base = facingMode || !videoDeviceId ? { facingMode: facingMode || 'user' } : { deviceId: { exact: videoDeviceId } };
+  return { ...base, width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: fps, max: 30 } };
+}
+
+// ── 同步標記用的聲音 ──
+let sharedAudio = null;
+/** 在使用者點擊時呼叫一次，之後才能出聲（iPhone 需要） */
+export function unlockAudio() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!sharedAudio && Ctx) sharedAudio = new Ctx();
+    sharedAudio?.resume?.().catch(() => {});
+  } catch { sharedAudio = null; }
+  return sharedAudio;
+}
+
+/** 嗶一聲（1 kHz，0.25 秒）：給 GoPro 和手機的收音對時用 */
+export function beep({ freq = 1000, ms = 250, gain = 0.6 } = {}) {
+  const ac = sharedAudio || unlockAudio();
+  if (!ac) return false;
+  try {
+    if (ac.state === 'suspended') ac.resume().catch(() => {});
+    const osc = ac.createOscillator();
+    const g = ac.createGain();
+    osc.frequency.value = freq;
+    g.gain.value = gain;
+    osc.connect(g);
+    g.connect(ac.destination);
+    const t = ac.currentTime;
+    osc.start(t);
+    osc.stop(t + ms / 1000);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 列出相機與麥克風（要先取得權限，名稱才會出現） */
