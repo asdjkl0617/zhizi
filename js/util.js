@@ -1,0 +1,102 @@
+// 智子：共用小工具（建立元素、提示訊息、複製、亂數、雜湊）
+
+/**
+ * 建立元素的捷徑。
+ * el('button', { class: 'x', onclick: fn }, '文字', childEl)
+ */
+export function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'style' && typeof value === 'object') Object.assign(node.style, value);
+    else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
+    else if (key === 'dataset') Object.assign(node.dataset, value);
+    else if (value === true) node.setAttribute(key, '');
+    else node.setAttribute(key, String(value));
+  }
+  for (const child of children.flat()) {
+    if (child === undefined || child === null || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+/** 清空容器再放入新內容 */
+export function mount(container, ...children) {
+  container.replaceChildren(...children.flat().filter(Boolean));
+}
+
+let toastTimer = null;
+/** 畫面下方的短暫提示 */
+export function toast(message, { tone = 'info', ms = 2600 } = {}) {
+  const box = document.getElementById('toast');
+  if (!box) return;
+  box.textContent = message;
+  box.dataset.tone = tone;
+  box.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => box.classList.remove('show'), ms);
+}
+
+/** 複製文字到剪貼簿；不支援 Clipboard API 的瀏覽器改用舊方法 */
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = el('textarea', { style: { position: 'absolute', left: '-9999px' } }, text);
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    area.remove();
+    return ok;
+  }
+}
+
+/** 產生亂數字串（小寫英文加數字，避開容易看錯的 0、o、1、l） */
+export function randomId(length = 10) {
+  const chars = 'abcdefghijkmnpqrstuvwxyz23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+/** SHA-256，回傳十六進位字串（需要 HTTPS 或 localhost） */
+export async function sha256Hex(text) {
+  if (!crypto?.subtle) throw new Error('這個網址不是 https，無法驗證導演金鑰');
+  const data = new TextEncoder().encode(text);
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** 安全地讀寫 localStorage（無痕模式或被封鎖時不會讓整支程式停掉） */
+export const storage = {
+  get(key, fallback = null) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw === null ? fallback : JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
+  },
+};
+
+/** 時鐘字串 HH:MM:SS */
+export function clock(date = new Date()) {
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+/** 是否為觸控為主的手機 */
+export function isPhone() {
+  return /iPhone|iPod|Android.+Mobile/i.test(navigator.userAgent);
+}
+
+/** 取得文字的第一個字（頭像用） */
+export function initial(name) {
+  return (name || '？').trim().charAt(0) || '？';
+}
