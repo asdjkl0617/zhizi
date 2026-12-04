@@ -19,6 +19,7 @@ import { createChatViewer } from './chatview.js';
 import { sanitizeSettings, ratioOf, loadDirectorSettings, saveDirectorSettings } from '../settings.js';
 import { createTakeLog, VERDICTS } from '../takelog.js';
 import { createSettingsPanel, createLogPanel } from './panels.js';
+import { createCueOverlay, COUNTDOWN_TOTAL_MS } from './cue.js';
 
 export function renderDirector(app, params) {
   document.body.dataset.theme = 'sophon';
@@ -104,7 +105,7 @@ export function renderDirector(app, params) {
       for (const r of targetRoles) { dset[r] = settings; pushSettings(r); }
       saveDirectorSettings(params.room, dset);
     },
-    onAutoSync: (on) => { dset.autoSync = on; saveDirectorSettings(params.room, dset); },
+    onFlow: (key, value) => { dset[key] = value; saveDirectorSettings(params.room, dset); },
     onClose: () => root.classList.remove('panel-open'),
   });
   const logPanel = createLogPanel(takeLog, { names, sessionName: params.name, onClose: () => root.classList.remove('panel-open') });
@@ -145,13 +146,13 @@ export function renderDirector(app, params) {
   const actorCfg = {}; // 演員回報的設定與實際值
 
   /** 同步標記：兩位演員畫面閃白並嗶一聲 */
-  function sendSync() {
+  function sendSync({ quiet = false } = {}) {
     const id = roll?.id || '';
     for (const r of roles) net.send(makeDirectorCommand(params.key, 'sync', { id }), { streamID: sidOf[r] });
     if (roll) roll.synced = Date.now() - roll.startedAt;
-    toast('已送出同步標記');
+    if (!quiet) toast('已送出同步標記'); // 開錄時自動送的不跳提示，免得蓋住倒數和智子
   }
-  syncTool.addEventListener('click', sendSync);
+  syncTool.addEventListener('click', () => sendSync());
 
   // 打點：記下這一鏡的經過時間
   markTool.addEventListener('click', () => {
@@ -214,7 +215,8 @@ export function renderDirector(app, params) {
     },
     onClose: () => root.classList.remove('panel-open'),
   });
-  root.append(viewer.root, settingsPanel.root, logPanel.root);
+  const cue = createCueOverlay();
+  root.append(viewer.root, settingsPanel.root, logPanel.root, cue.root);
   viewerRef.current = viewer;
   let unread = 0;
   const badge = chatTool.querySelector('.tool-badge');
@@ -278,6 +280,8 @@ export function renderDirector(app, params) {
         }
       }
       else if (s === 'failed') actorRec[role] = { ...prev, s: 'idle', err: cleanText(d.err, 80), at: Date.now() };
+      // 演員一回覆就馬上檢查，不用等下一輪重送（Action 倒數才不會慢半拍）
+      checkNow();
       refreshRecUi();
     }
   });
@@ -285,25 +289,66 @@ export function renderDirector(app, params) {
   // ── 開錄、停錄 ──
   let roll = null; // { id, scene, takeNo, startedAt, phase: 'starting'|'rolling'|'stopping', confirmed:{}, failed:{} }
   let loop = null;
-  let armedStop = false;
-  let armTimer = null;
+  let hintUntil = 0; // 「按住半秒喊 CUT」的提示要停留到什麼時候
+  let checkNow = () => {}; // 收到演員回覆時，立刻檢查開錄、停錄是否都確認了
 
+  // 智子：沒在錄時點一下開錄；錄影中「按住半秒」喊 CUT（黑暗中不會誤觸）
+  const HOLD_MS = 500;
+  let holdTimer = null;
+  const isRolling = () => roll && (roll.phase === 'starting' || roll.phase === 'rolling');
+  const beginHold = () => {
+    if (!isRolling() || holdTimer) return;
+    root.classList.add('holding');
+    holdTimer = setTimeout(() => { holdTimer = null; root.classList.remove('holding'); callCut(); }, HOLD_MS);
+  };
+  const cancelHold = () => {
+    if (!holdTimer) return;
+    clearTimeout(holdTimer);
+    holdTimer = null;
+    root.classList.remove('holding');
+  };
+  sophon.addEventListener('pointerdown', (e) => { if (e.button === 0 || e.pointerType !== 'mouse') beginHold(); });
+  for (const type of ['pointerup', 'pointerleave', 'pointercancel']) sophon.addEventListener(type, cancelHold);
+  sophon.addEventListener('keydown', (e) => {
+    if ((e.key === ' ' || e.key === 'Enter') && !e.repeat && isRolling()) { e.preventDefault(); beginHold(); }
+  });
+  sophon.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') cancelHold(); });
+  sophon.addEventListener('contextmenu', (e) => e.preventDefault()); // 長按不要跳出選單
   sophon.addEventListener('click', () => {
     if (!roll) return startRoll();
-    if (roll.phase === 'stopping') return;
-    // 停錄要按兩次，避免誤觸
-    if (!armedStop) {
-      armedStop = true;
-      root.classList.add('arm-stop');
-      sophonHint.textContent = '再按一次停止錄影';
-      armTimer = setTimeout(() => { armedStop = false; root.classList.remove('arm-stop'); refreshRecUi(); }, 3000);
-      return;
+    if (isRolling() && !holdTimer) {
+      // 只是點一下：提醒要按住
+      sophonHint.textContent = '按住半秒喊 CUT';
+      hintUntil = Date.now() + 2000;
     }
-    clearTimeout(armTimer);
-    armedStop = false;
-    root.classList.remove('arm-stop');
-    stopRoll();
   });
+
+  /** 喊 CUT：所有人同時看到，錄影再多錄幾秒才停 */
+  function callCut() {
+    if (!isRolling()) return;
+    const tail = dset.cutTail;
+    roll.phase = 'cutting';
+    roll.cutAt = Date.now() - roll.startedAt;
+    hintUntil = 0;
+    clearTimeout(roll.actionTimer);
+    net.send(makeDirectorCommand(params.key, 'cue.cut', { id: roll.id }));
+    cue.cut();
+    root.classList.add('cutting');
+    sophon.setAttribute('aria-label', 'CUT 了，稍後停錄');
+    refreshRecUi();
+    roll.cutTimer = setTimeout(() => {
+      root.classList.remove('cutting');
+      stopRoll();
+    }, tail * 1000);
+  }
+
+  /** 無聲倒數：所有人畫面同時 3、2、1、ACTION */
+  function sendAction() {
+    if (!roll) return;
+    net.send(makeDirectorCommand(params.key, 'cue.action', { id: roll.id }));
+    cue.countdown();
+    roll.actionAt = Date.now() - roll.startedAt;
+  }
 
   function startRoll() {
     saveSlate();
@@ -317,20 +362,21 @@ export function renderDirector(app, params) {
     root.classList.add('rolling');
     markTool.hidden = false;
     verdictBar.hidden = true;
-    sophon.setAttribute('aria-label', '停止錄影');
+    sophon.setAttribute('aria-label', '按住半秒喊 CUT');
     sceneInput.disabled = true;
     takeInput.disabled = true;
     sendUntil('rec.start', { take }, (role) => actorRec[role]?.s === 'recording' && actorRec[role]?.id === take.id, () => {
       if (!roll) return;
-      roll.phase = 'rolling';
-      // 兩台都確認在錄了，自動送一次同步標記
-      if (dset.autoSync) setTimeout(() => { if (roll) sendSync(); }, 600);
+      if (roll.phase === 'starting') roll.phase = 'rolling';
+      // 兩台都確認在錄了：先送同步標記（閃白加嗶聲），再無聲倒數 3、2、1、ACTION
+      if (dset.autoSync) setTimeout(() => { if (roll && roll.phase === 'rolling') sendSync({ quiet: true }); }, 600);
+      if (dset.countdown) setTimeout(() => { if (roll && roll.phase === 'rolling') sendAction(); }, dset.autoSync ? 1400 : 300);
     });
     refreshRecUi();
   }
 
   function stopRoll() {
-    if (!roll) return;
+    if (!roll || roll.phase === 'stopping') return;
     roll.phase = 'stopping';
     roll.stoppedAt = Date.now();
     const id = roll.id;
@@ -367,14 +413,19 @@ export function renderDirector(app, params) {
     clearInterval(loop);
     const t0 = Date.now();
     const pending = new Set(roles);
-    const tick = () => {
+    let finished = false;
+    // resend = false：只檢查有沒有都確認了，不重送（收到演員回覆時用）
+    const tick = (resend = true) => {
+      if (finished) return;
       for (const role of [...pending]) {
         if (isDone(role)) { pending.delete(role); if (roll) roll.confirmed[role] = true; continue; }
-        net.send(makeDirectorCommand(params.key, c, extra), { streamID: sidOf[role] });
+        if (resend) net.send(makeDirectorCommand(params.key, c, extra), { streamID: sidOf[role] });
       }
       if (!pending.size || Date.now() - t0 > REC_ACK.giveUpMs) {
+        finished = true;
         clearInterval(loop);
         loop = null;
+        checkNow = () => {};
         const failed = [...pending];
         if (roll) for (const role of failed) roll.failed[role] = true;
         if (failed.length && c === 'rec.start') {
@@ -384,8 +435,9 @@ export function renderDirector(app, params) {
         refreshRecUi();
       }
     };
-    tick();
+    checkNow = () => tick(false);
     loop = setInterval(tick, REC_ACK.retryMs);
+    tick();
   }
 
   // ── 錄影狀態顯示 ──
@@ -410,9 +462,10 @@ export function renderDirector(app, params) {
     }
     if (roll) {
       tc.textContent = formatElapsed(Date.now() - roll.startedAt);
-      if (!armedStop) {
+      if (Date.now() > hintUntil) {
         const missing = roles.filter((r) => roll.failed[r]);
         sophonHint.textContent = roll.phase === 'starting' ? '等待演員確認…'
+          : roll.phase === 'cutting' ? `CUT，${dset.cutTail} 秒後停錄`
           : roll.phase === 'stopping' ? '停錄中…'
             : missing.length ? `${missing.map((r) => nameOf[r]).join('、')} 沒有在錄` : '';
       }
@@ -477,6 +530,8 @@ export function renderDirector(app, params) {
     clearInterval(presenceTimer);
     Object.values(pushTimers).forEach(clearInterval);
     clearTimeout(verdictTimer);
+    clearTimeout(roll?.cutTimer);
+    cue.destroy();
     roster.destroy();
     selfMedia.stop();
     window.removeEventListener('beforeunload', beforeUnload);

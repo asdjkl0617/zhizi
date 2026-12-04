@@ -1,6 +1,6 @@
 // 智子：導演室的側邊面板（錄影設定、場記）
 
-import { FIELDS, describeSettings, sanitizeSettings } from '../settings.js';
+import { FIELDS, CUT_TAILS, describeSettings, sanitizeSettings } from '../settings.js';
 import { VERDICTS, fmtMs, toCSV } from '../takelog.js';
 import { el, toast, cleanText } from '../util.js';
 
@@ -10,9 +10,9 @@ import { el, toast, cleanText } from '../util.js';
  * @param {{a,b,autoSync}} o.initial 上次推送的設定
  * @param {{a:string,b:string}} o.names
  * @param {(roles:string[], settings:object) => void} o.onApply
- * @param {(on:boolean) => void} o.onAutoSync
+ * @param {(key:string, value:any) => void} o.onFlow 現場選項改變（autoSync、countdown、cutTail）
  */
-export function createSettingsPanel({ initial, names, onApply, onAutoSync, onClose }) {
+export function createSettingsPanel({ initial, names, onApply, onFlow, onClose }) {
   let target = 'both'; // 'both' | 'a' | 'b'
   const current = { a: { ...initial.a }, b: { ...initial.b } };
 
@@ -65,8 +65,14 @@ export function createSettingsPanel({ initial, names, onApply, onAutoSync, onClo
     }
   };
 
+  // 現場選項：改了馬上生效，不用按推送
   const autoSync = el('input', { id: 'cfg-autosync', type: 'checkbox', checked: initial.autoSync });
-  autoSync.addEventListener('change', () => onAutoSync(autoSync.checked));
+  autoSync.addEventListener('change', () => onFlow('autoSync', autoSync.checked));
+  const countdown = el('input', { id: 'cfg-countdown', type: 'checkbox', checked: initial.countdown });
+  countdown.addEventListener('change', () => onFlow('countdown', countdown.checked));
+  const cutTail = el('select', { id: 'cfg-cuttail' },
+    CUT_TAILS.map((n) => el('option', { value: n, selected: n === initial.cutTail }, `${n} 秒`)));
+  cutTail.addEventListener('change', () => onFlow('cutTail', Number(cutTail.value)));
 
   const apply = el('button', { type: 'button', class: 'btn primary' }, '推送設定');
   apply.addEventListener('click', () => {
@@ -92,7 +98,10 @@ export function createSettingsPanel({ initial, names, onApply, onAutoSync, onClo
       ...fields,
       apply,
       el('p', { class: 'note' }, '錄影中推送的設定，會在那一鏡停錄後才套用。換解析度、格率或麥克風處理時，演員那邊的畫面會閃一下。'),
+      el('h3', {}, '現場'),
       el('label', { class: 'check', for: 'cfg-autosync' }, autoSync, el('span', {}, '開錄後自動送同步標記（閃白加嗶聲）')),
+      el('label', { class: 'check', for: 'cfg-countdown' }, countdown, el('span', {}, '開錄後在所有人畫面倒數 3、2、1、ACTION')),
+      el('label', { class: 'field', for: 'cfg-cuttail' }, el('span', {}, '喊 CUT 之後，再多錄幾秒才停'), cutTail),
     ),
   );
   syncForm();

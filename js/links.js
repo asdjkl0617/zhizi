@@ -4,8 +4,9 @@
 // 連結格式：
 //   導演 #/d?r=房間&p=密碼&k=導演金鑰&s=房間名稱&na=戶外演員&nb=房間演員
 //   演員 #/a 或 #/b?r=房間&p=密碼&h=導演金鑰的雜湊&s=...&na=...&nb=...
-//   組員 #/c?r=房間&p=密碼&s=...&na=...&nb=...
-// 演員只拿到導演金鑰的雜湊，用來驗證「這個指令真的來自導演」；組員什麼都拿不到，所以只能看。
+//   組員 #/c?r=房間&p=密碼&h=導演金鑰的雜湊&s=...&na=...&nb=...
+// 演員和組員只拿到導演金鑰的雜湊，用來驗證「這個指令真的來自導演」；雜湊推不回金鑰，所以沒辦法冒充導演。
+// 組員收到的導演指令只有現場口令（Action、CUT），不能開關錄影。
 
 import { ROLE, STORE } from './config.js';
 import { randomId, sha256Hex, storage, cleanText } from './util.js';
@@ -61,7 +62,7 @@ export function buildLinks(session) {
     [ROLE.DIRECTOR]: make(ROLE.DIRECTOR, { k: session.key }),
     [ROLE.A]: make(ROLE.A, { h: session.keyHash }),
     [ROLE.B]: make(ROLE.B, { h: session.keyHash }),
-    [ROLE.CREW]: make(ROLE.CREW, {}),
+    [ROLE.CREW]: make(ROLE.CREW, { h: session.keyHash }),
   };
 }
 
@@ -89,6 +90,10 @@ export function parseRoute(hash = location.hash) {
   // 房間代碼只能是英數字和底線，避免被亂改的網址
   if (!/^[A-Za-z0-9_]{6,64}$/.test(params.room) || params.password.length < 12 || params.password.length > 64) {
     return { view: role, params, error: '這條連結不完整。請跟導演重新要一次連結。' };
+  }
+  // 組員：舊連結沒有 h 也能看，只是收不到 CUT、Action；有 h 就一定要是正確格式
+  if (role === ROLE.CREW && params.keyHash && !/^[0-9a-f]{24}$/.test(params.keyHash)) {
+    return { view: role, params, error: '這條組員連結不完整。請跟導演重新要一次連結。' };
   }
   if ((role === ROLE.A || role === ROLE.B) && !/^[0-9a-f]{24}$/.test(params.keyHash)) {
     return { view: role, params, error: '這條演員連結不完整。請跟導演重新要一次連結。' };

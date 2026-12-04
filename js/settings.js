@@ -99,20 +99,33 @@ export function saveSettings(room, role, settings) {
   storage.set(`zhizi.settings.${room}.${role}`, sanitizeSettings(settings));
 }
 
+/** CUT 之後再多錄幾秒才真的停錄（把最後的表演完整錄進去） */
+export const CUT_TAILS = [2, 3, 5];
+const DEFAULT_CUT_TAIL = 3;
+
+/** 導演端的現場選項：自動同步、無聲倒數、CUT 後多錄幾秒 */
+function sanitizeFlow(v) {
+  return {
+    autoSync: v?.autoSync !== false,
+    countdown: v?.countdown !== false,
+    cutTail: CUT_TAILS.includes(v?.cutTail) ? v.cutTail : DEFAULT_CUT_TAIL,
+  };
+}
+
 /** 導演端記住上次推送的設定 */
 export function loadDirectorSettings(room) {
   const saved = storage.get(`zhizi.dsettings.${room}`, null);
   return {
     a: sanitizeSettings(saved?.a),
     b: sanitizeSettings(saved?.b),
-    autoSync: saved?.autoSync !== false,
+    ...sanitizeFlow(saved),
   };
 }
 export function saveDirectorSettings(room, value) {
   storage.set(`zhizi.dsettings.${room}`, {
     a: sanitizeSettings(value.a),
     b: sanitizeSettings(value.b),
-    autoSync: value.autoSync !== false,
+    ...sanitizeFlow(value),
   });
 }
 

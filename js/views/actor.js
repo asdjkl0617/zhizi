@@ -22,6 +22,7 @@ import { ChatBook } from '../chat.js';
 import { createRoster, iconChat } from '../meet.js';
 import { createTakesPanel, saveTake, memoryChunks } from './takes.js';
 import { createActorChat } from './chatview.js';
+import { createCueOverlay } from './cue.js';
 import { el, mount, toast, storage, initial, isPhone, cleanText, cleanNumber, randomId } from '../util.js';
 
 export function renderActor(app, params, role) {
@@ -142,6 +143,8 @@ function showCall(ctx, remote) {
   const recMark = el('div', { class: 'rec-mark', role: 'img', 'aria-label': '錄影中' }, el('span', { class: 'rec-dot' }));
   // 同步標記：整個畫面閃白（照亮演員的臉，給 GoPro 對時）
   const flash = el('div', { class: 'sync-flash', 'aria-hidden': 'true' });
+  // 導演的無聲口令：3、2、1、ACTION 和 CUT
+  const cue = createCueOverlay();
   // 導演、組員的小畫面（錄影時隱藏）
   const strip = el('div', { class: 'call-strip', 'aria-label': '導演和組員' });
 
@@ -177,7 +180,7 @@ function showCall(ctx, remote) {
   });
 
   const root = el('div', { class: 'call', dataset: { partner: 'waiting', rec: 'off' } },
-    remote, waiting, strip, self, recMark, banner, soundTap, camLost, chat.root, controls, takesPanel.root, flash);
+    remote, waiting, strip, self, recMark, banner, soundTap, camLost, chat.root, controls, takesPanel.root, cue.root, flash);
   mount(ctx.app, root);
 
   const roster = createRoster({ net, room: params.room, container: strip });
@@ -409,6 +412,13 @@ function showCall(ctx, remote) {
       case 'chat.clear':
         book.clear(Date.now());
         break;
+      case 'cue.action':
+        cue.countdown();
+        break;
+      case 'cue.cut':
+        // 只是畫面口令；真正停錄由導演幾秒後送 rec.stop，最後的表演才會完整錄進去
+        cue.cut();
+        break;
       case 'sync':
         syncMark();
         reply({ s: 'synced', id: typeof d.id === 'string' ? d.id.slice(0, 24) : '' });
@@ -620,7 +630,7 @@ function showCall(ctx, remote) {
     showEnded(ctx);
   });
 
-  ctx.cleanup.push(() => { chat.destroy(); roster.destroy(); net.close(); stopStream(ctx.stream); });
+  ctx.cleanup.push(() => { cue.destroy(); chat.destroy(); roster.destroy(); net.close(); stopStream(ctx.stream); });
 
   // ── 開始連線 ──
   (async () => {

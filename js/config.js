@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.4.3', // 儲存空間改成顯示已存多少
+  version: '0.5.0', // 無聲 Action 倒數、按住喊 CUT、iPad mini 與 iPhone 版面
 };
 
 // VDO.Ninja 連線設定

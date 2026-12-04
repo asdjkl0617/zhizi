@@ -4,6 +4,7 @@
 // 開錄時麥克風自動關閉；可以看演員互傳的訊息。
 
 import { ROLE, STORE, streamIdOf } from '../config.js';
+import { acceptDirectorCommand } from '../links.js';
 import { createNet } from '../net.js';
 import { el, mount, toast, storage, cleanText, cleanNumber, randomId } from '../util.js';
 import { SelfMedia, PEER_VIDEO, createRoster, createMediaButtons, broadcastPresence, iconSpeaker, iconChat } from '../meet.js';
@@ -11,6 +12,7 @@ import { ChatBook } from '../chat.js';
 import { createChatViewer } from './chatview.js';
 import { sanitizeSettings, ratioOf } from '../settings.js';
 import { createMonitor, describeStatus } from './monitor.js';
+import { createCueOverlay } from './cue.js';
 
 export function renderCrew(app, params) {
   document.body.dataset.theme = 'sophon';
@@ -86,7 +88,8 @@ function startCrew(app, params, crewName) {
   );
   const people = el('div', { class: 'people', 'aria-label': '導演和組員' });
   const toolbar = el('footer', { class: 'crew-tools' }, micTool, camTool, speakerTool, chatTool);
-  const root = el('div', { class: 'crew' }, bar, stage, people, toolbar);
+  const cue = createCueOverlay();
+  const root = el('div', { class: 'crew' }, bar, stage, people, toolbar, cue.root);
   const recOf = {};
   mount(app, root);
 
@@ -136,6 +139,22 @@ function startCrew(app, params, crewName) {
   });
   net.addEventListener('remote', (e) => monitors[e.detail.streamID]?.setStream(e.detail.stream));
   net.addEventListener('remoteState', (e) => monitors[e.detail.streamID]?.setState(e.detail.state));
+  // 導演的無聲口令（Action 倒數、CUT）：要用連結裡的導演金鑰雜湊驗證，別人冒充不了
+  const seenNonces = new Set();
+  let warnedOldLink = false;
+  net.addEventListener('data', async (e) => {
+    const d = e.detail.data;
+    if (d?.t !== 'cmd' || (d.c !== 'cue.action' && d.c !== 'cue.cut')) return;
+    if (!params.keyHash) {
+      if (!warnedOldLink) { warnedOldLink = true; toast('這是舊的組員連結，收不到導演的 CUT 和 Action。請跟導演重新要一次連結。', { tone: 'error', ms: 8000 }); }
+      return;
+    }
+    if (!(await acceptDirectorCommand(d, params.keyHash, seenNonces))) return;
+    if (d.c === 'cue.action') cue.countdown();
+    else cue.cut();
+  });
+  if (params.mock) window.__zhiziCrew = { net };
+
   net.addEventListener('data', (e) => {
     const d = e.detail.data;
     if (d?.t !== 'status' || (d.role !== ROLE.A && d.role !== ROLE.B)) return;
@@ -176,6 +195,7 @@ function startCrew(app, params, crewName) {
 
   return () => {
     clearInterval(presenceTimer);
+    cue.destroy();
     roster.destroy();
     selfMedia.stop();
     monA.destroy();

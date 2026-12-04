@@ -1,5 +1,5 @@
 {
-  "version": "0.4.3",
+  "version": "0.5.0",
   "files": [
     "index.html",
     "css/zhizi.css",
@@ -20,6 +20,7 @@
     "js/views/actor.js",
     "js/views/chatview.js",
     "js/views/crew.js",
+    "js/views/cue.js",
     "js/views/director.js",
     "js/views/home.js",
     "js/views/monitor.js",
