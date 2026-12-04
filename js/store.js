@@ -95,14 +95,18 @@ export async function markInterrupted() {
   return stuck.length;
 }
 
-/** 剩餘空間（MB）；不支援時回傳 null */
-export async function freeSpaceMB() {
+/**
+ * 這台裝置在智子裡存了幾顆鏡頭、共多少位元組。
+ * 不顯示「剩餘空間」：瀏覽器為了隱私不會告訴網頁硬碟真正剩多少，
+ * navigator.storage.estimate() 給的是瀏覽器自訂的額度，常常跟實際差很多。
+ */
+export async function storedSummary() {
   try {
-    const { quota, usage } = await navigator.storage.estimate();
-    if (!quota) return null;
-    return Math.max(0, Math.round((quota - usage) / 1024 / 1024));
+    const takes = await listTakes();
+    const bytes = takes.reduce((sum, t) => sum + (Number(t.bytes) || 0), 0);
+    return { count: takes.length, bytes };
   } catch {
-    return null;
+    return { count: 0, bytes: 0 };
   }
 }
 

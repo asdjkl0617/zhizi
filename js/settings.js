@@ -75,12 +75,19 @@ export function recorderOptions(settings) {
   };
 }
 
+/** 依位元率估算每分鐘大約幾 MB（影像位元率加上 192 kbps 的聲音） */
+export function mbPerMinute(s) {
+  const bitsPerSecond = (Number(s?.br) || 8) * 1_000_000 + 192_000;
+  return Math.round((bitsPerSecond * 60) / 8 / 1024 / 1024);
+}
+
 /** 一行摘要：1080p，24 格，9:16 裁切，8 Mbps */
 export function describeSettings(s) {
   const parts = [`${s.res}p`, `${s.fps} 格`];
   if (s.ar !== 'full') parts.push(`${s.ar}${s.mode === 'crop' ? ' 裁切' : ' 框線'}`);
   parts.push(`${s.br} Mbps`);
   if (s.mir) parts.push('鏡像');
+  parts.push(`每分鐘約 ${mbPerMinute(s)} MB`);
   return parts.join('，');
 }
 

@@ -433,7 +433,7 @@ export class MockNet extends BaseNet {
 
   #mockRecStatus(role) {
     const r = this.mockRec[role];
-    return { s: r.s, id: r.id, el: r.s === 'recording' ? Date.now() - r.start : 0, n: 3, free: 41200, err: '', bg: false };
+    return { s: r.s, id: r.id, el: r.s === 'recording' ? Date.now() - r.start : 0, n: 3, used: 1840, err: '', bg: false };
   }
 
   send(data, target) {

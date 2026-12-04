@@ -141,6 +141,6 @@ export function describeStatus(s) {
   if (s.w && s.h) parts.push(`${s.w}×${s.h}`);
   if (s.fps) parts.push(`${Math.round(s.fps * 100) / 100} 格`);
   if (s.mic === false) parts.push('麥克風關閉');
-  if (Number.isFinite(s.free) && s.free > 0) parts.push(`剩 ${s.free >= 1024 ? `${(s.free / 1024).toFixed(1)} GB` : `${s.free} MB`}`);
+  if (Number.isFinite(s.used) && s.used > 0) parts.push(`已存 ${s.used >= 1024 ? `${(s.used / 1024).toFixed(1)} GB` : `${s.used} MB`}`);
   return parts.join('，');
 }

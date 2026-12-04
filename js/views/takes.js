@@ -3,7 +3,7 @@
 // 手機：按「存到手機」會跳出系統分享選單，選「儲存影片」或「儲存到檔案」。
 // 電腦：直接下載到「下載」資料夾。
 
-import { listTakes, getChunks, deleteTake, freeSpaceMB } from '../store.js';
+import { listTakes, getChunks, deleteTake } from '../store.js';
 import { formatElapsed, formatBytes } from '../recorder.js';
 import { el, toast, isPhone } from '../util.js';
 
@@ -47,7 +47,7 @@ export async function saveTake(take, { preferShare = isPhone() } = {}) {
 }
 
 /** 建立素材面板（覆蓋在通話畫面上） */
-export function createTakesPanel({ onClose } = {}) {
+export function createTakesPanel({ onClose, perMinute } = {}) {
   const list = el('ul', { class: 'takes-list' });
   const free = el('p', { class: 'takes-free' });
   const close = el('button', { type: 'button', class: 'btn ghost' }, '關閉');
@@ -64,8 +64,13 @@ export function createTakesPanel({ onClose } = {}) {
       list.replaceChildren(el('li', { class: 'takes-empty' }, `讀不到素材：${err.message}`));
       return;
     }
-    const mb = await freeSpaceMB();
-    free.textContent = mb === null ? '' : `剩餘空間約 ${mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`}`;
+    // 只寫算得準的：這台存了多少、目前設定每分鐘多大。硬碟真正剩多少，網頁拿不到
+    const bytes = takes.reduce((sum, t) => sum + (Number(t.bytes) || 0), 0);
+    const lines = [`這台存了 ${takes.length} 顆鏡頭，共 ${formatBytes(bytes)}`];
+    const rate = perMinute?.();
+    if (rate) lines.push(`目前設定每分鐘約 ${rate} MB`);
+    lines.push(isPhone() ? '手機真正的剩餘空間請到「設定」查看' : '電腦真正的剩餘空間請到「系統設定」查看');
+    free.replaceChildren(...lines.map((t, i) => (i ? [el('br'), t] : [t])).flat());
     if (!takes.length) {
       list.replaceChildren(el('li', { class: 'takes-empty' }, '還沒有錄好的鏡頭'));
       return;

@@ -232,7 +232,7 @@ export function renderDirector(app, params) {
   const presenceTimer = setInterval(() => broadcastPresence(net, selfMedia), 8000);
   const viewersOf = {}; // 每位演員回報的組員人數
   const whoOf = {}; // 每位演員回報「誰在看我」
-  const actorRec = {}; // 每位演員回報的錄影狀態 { s, id, el, n, free, err, bg, at }
+  const actorRec = {}; // 每位演員回報的錄影狀態 { s, id, el, n, used, err, bg, at }
 
   net.addEventListener('status', (e) => {
     const map = { connecting: ['連線中', 'wait'], online: ['已連線', 'ok'], reconnecting: ['重新連線中', 'warn'], offline: ['離線', 'bad'] };
@@ -254,7 +254,7 @@ export function renderDirector(app, params) {
       viewersOf[role] = safe.crew;
       whoOf[role] = safe.who;
       if (safe.rec) actorRec[role] = { ...safe.rec, at: Date.now() };
-      monOf[role].setInfo(describeStatus({ ...safe, free: safe.rec?.free }));
+      monOf[role].setInfo(describeStatus({ ...safe, used: safe.rec?.used }));
       // 錄影設定：比例框線、設定面板的狀態
       if (safe.cfg) {
         actorCfg[role] = { cfg: safe.cfg, pend: safe.pend };
@@ -406,7 +406,6 @@ export function renderDirector(app, params) {
       const alerts = [];
       if (r?.err) alerts.push(r.err);
       if (r?.bg) alerts.push('畫面切到背景了');
-      if (Number.isFinite(r?.free) && r.free > 0 && r.free < 2048) alerts.push('儲存空間快不夠了');
       mon.setAlert(alerts.join('。'));
     }
     if (roll) {
@@ -526,7 +525,7 @@ function sanitizeStatus(d) {
     id: typeof d.rec.id === 'string' ? d.rec.id.slice(0, 24) : '',
     el: cleanNumber(d.rec.el, 0, 86_400_000),
     n: cleanNumber(d.rec.n, 0, 9999),
-    free: d.rec.free === null ? null : cleanNumber(d.rec.free, 0, 10_000_000),
+    used: cleanNumber(d.rec.used, 0, 10_000_000),
     err: cleanText(d.rec.err, 80),
     bg: d.rec.bg === true,
     w: cleanNumber(d.rec.w, 0, 8192),

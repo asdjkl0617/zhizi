@@ -15,9 +15,9 @@ import { ROLE, STORE, CAPTURE, STATUS_INTERVAL_MS, streamIdOf } from '../config.
 import { acceptDirectorCommand } from '../links.js';
 import { createNet } from '../net.js';
 import { openCamera, listDevices, describeMediaError, trackInfo, stopStream, keepScreenOn, videoConstraints, audioConstraints, unlockAudio, beep } from '../media.js';
-import { loadSettings, saveSettings, sanitizeSettings, needsNewCapture, recorderOptions } from '../settings.js';
+import { loadSettings, saveSettings, sanitizeSettings, needsNewCapture, recorderOptions, mbPerMinute } from '../settings.js';
 import { Recorder, takeFileBase } from '../recorder.js';
-import { listTakes, markInterrupted, freeSpaceMB, askPersist } from '../store.js';
+import { storedSummary, markInterrupted, askPersist } from '../store.js';
 import { ChatBook } from '../chat.js';
 import { createRoster, iconChat } from '../meet.js';
 import { createTakesPanel, saveTake, memoryChunks } from './takes.js';
@@ -154,7 +154,7 @@ function showCall(ctx, remote) {
   const endBtn = el('button', { type: 'button', class: 'ctl end', 'aria-label': '掛斷' }, iconEnd());
   const controls = el('div', { class: 'call-controls' }, micBtn, isPhone() ? flipBtn : null, chatBtn, recBtn, takesBtn, endBtn);
 
-  const takesPanel = createTakesPanel();
+  const takesPanel = createTakesPanel({ perMinute: () => mbPerMinute(ctx.settings) });
   ctx.takesPanel = takesPanel;
 
   // ── 連線 ──
@@ -217,10 +217,11 @@ function showCall(ctx, remote) {
 
   // ── 素材：上次當掉的鏡頭標成中斷；請瀏覽器保留素材 ──
   let takeCount = 0;
-  let freeMB = null;
+  let storedMB = 0; // 這台在智子裡存了多少（MB）
   const refreshStorageInfo = async () => {
-    try { takeCount = (await listTakes()).length; } catch { takeCount = 0; }
-    freeMB = await freeSpaceMB();
+    const sum = await storedSummary();
+    takeCount = sum.count;
+    storedMB = Math.round(sum.bytes / 1024 / 1024);
   };
   markInterrupted()
     .then((n) => { if (n) toast(`上次有 ${n} 顆鏡頭沒有正常結束，已存下的部分在「素材」裡`, { ms: 6000 }); })
@@ -453,7 +454,7 @@ function showCall(ctx, remote) {
         id: recorder.take?.ref || recorder.take?.id || '',
         el: recorder.take ? Date.now() - (currentMeta?.startedAt || recorder.take.startedAt) : 0,
         n: takeCount,
-        free: freeMB,
+        used: storedMB,
         err: cleanText(recError, 80),
         bg: document.visibilityState !== 'visible',
         part: recorder.take?.part || 1,
