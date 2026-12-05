@@ -56,9 +56,26 @@ export class Net extends BaseNet {
       salt: SIGNAL.salt,
       label: this.label,
       debug: this.debug,
+      // SDK 預設重連 5 次（約 30 秒）就放棄，之後要重新整理才連得回來。
+      // 戶外訊號可能斷更久，所以讓它一直試（間隔最長 30 秒），錄影本來就不受影響。
+      maxReconnectAttempts: 100000,
     });
     this.vdo = vdo;
     this.#wire(vdo);
+    // 手機網路一恢復就馬上重連，不用等重連間隔（最長 30 秒）。
+    // SDK 沒有公開這個功能，只在它正在等下一次重連時才插隊，出錯就照 SDK 原本的節奏。
+    this.onOnline = () => {
+      const v = this.vdo;
+      if (!v || this.closed || !v._reconnectTimer) return;
+      try {
+        clearTimeout(v._reconnectTimer);
+        v._reconnectTimer = null;
+        v._isReconnecting = false;
+        v._reconnectAttempts = 0;
+        v._attemptReconnect();
+      } catch { /* 交回 SDK 自己的重連 */ }
+    };
+    window.addEventListener('online', this.onOnline);
     await vdo.connect();
     await vdo.joinRoom({ room: this.room, password: this.password });
     this.emit('status', { state: 'online' });
@@ -318,6 +335,7 @@ export class Net extends BaseNet {
   async close() {
     this.closed = true;
     clearInterval(this.helloTimer);
+    if (this.onOnline) window.removeEventListener('online', this.onOnline);
     for (const w of this.watched.values()) clearTimeout(w.timer);
     try { await this.vdo?.disconnect(); } catch { /* 已經斷了 */ }
   }
@@ -347,6 +365,7 @@ export class MockNet extends BaseNet {
     this.timers = [];
     this.mockRec = { a: { s: 'idle', id: '', start: 0 }, b: { s: 'idle', id: '', start: 0 } };
     this.mockCfg = { a: null, b: null };
+    this.mockDrop = new Set(); // 測試用：這些演員收不到導演指令（模擬斷線）
   }
 
   autoWatch({ prefix, exclude = [], opts = {} }) { this.auto = { prefix, exclude: new Set(exclude), opts }; }
@@ -449,6 +468,7 @@ export class MockNet extends BaseNet {
     // 模擬演員收到導演的開錄、停錄指令
     if (data?.t === 'cmd' && target?.streamID) {
       const role = /_a$/.test(target.streamID) ? 'a' : 'b';
+      if (this.mockDrop?.has(role)) return true; // 模擬這位演員斷線：指令送不到
       const r = this.mockRec[role];
       const reply = (d) => setTimeout(() => this.emit('data', { uuid: `mock_${role}`, streamID: target.streamID, data: { t: 'rec', role, ...d } }), 250);
       if (data.c === 'rec.start' && data.take?.id) {

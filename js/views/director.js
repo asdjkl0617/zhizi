@@ -159,6 +159,7 @@ export function renderDirector(app, params) {
     if (!roll) return;
     const ms = Date.now() - roll.startedAt;
     roll.marks.push(ms);
+    saveRoll();
     toast(`已打點 ${formatElapsed(ms)}`);
   });
 
@@ -181,6 +182,7 @@ export function renderDirector(app, params) {
 
   // ── 連線 ──
   const net = createNet(params, 'director');
+  if (params.mock) window.__zhiziDirector = { net };
   if (net.mockNames) { net.mockNames[idA] = params.nameA; net.mockNames[idB] = params.nameB; }
   // 自動去看房間裡的其他人（組員）；兩位演員另外指定
   net.autoWatch({ prefix: `${params.room}_`, exclude: [myId], opts: { audio: true, video: true } });
@@ -256,6 +258,7 @@ export function renderDirector(app, params) {
       viewersOf[role] = safe.crew;
       whoOf[role] = safe.who;
       if (safe.rec) actorRec[role] = { ...safe.rec, at: Date.now() };
+      stopOrphan(role, safe.rec);
       monOf[role].setInfo(describeStatus({ ...safe, used: safe.rec?.used }));
       // 錄影設定：比例框線、設定面板的狀態
       if (safe.cfg) {
@@ -274,7 +277,11 @@ export function renderDirector(app, params) {
       else if (s === 'stopped' || s === 'saved') actorRec[role] = { ...prev, s: 'idle', at: Date.now(), lastSaved: s === 'saved' ? { id, bytes: cleanNumber(d.bytes, 0, 1e12) } : prev.lastSaved };
       // 記下這一鏡的檔名（場記用）
       if (s === 'saved' && id && typeof d.name === 'string') {
-        if (!takeLog.addFile(id, role, d.name)) {
+        if (takeLog.addFile(id, role, d.name)) {
+          // 斷線時停錄指令沒送到、連回來才停的：場記上的「沒有回應」改回有錄
+          const entry = takeLog.list().find((x) => x.id === id);
+          if (entry?.result?.[role] === 'failed') takeLog.update(id, { result: { ...entry.result, [role]: 'ok' } });
+        } else {
           pendingFiles[id] = pendingFiles[id] || { a: [], b: [] };
           pendingFiles[id][role].push(cleanText(d.name, 80));
         }
@@ -288,6 +295,7 @@ export function renderDirector(app, params) {
 
   // ── 開錄、停錄 ──
   let roll = null; // { id, scene, takeNo, startedAt, phase: 'starting'|'rolling'|'stopping', confirmed:{}, failed:{} }
+  const rollKey = `zhizi.roll.${params.room}`; // 進行中的這一鏡（重新整理後接回用）
   let loop = null;
   let hintUntil = 0; // 「按住半秒喊 CUT」的提示要停留到什麼時候
   let checkNow = () => {}; // 收到演員回覆時，立刻檢查開錄、停錄是否都確認了
@@ -359,6 +367,7 @@ export function renderDirector(app, params) {
     }
     const take = { id: randomId(12), scene: cleanText(sceneInput.value, 6) || '1', takeNo: cleanNumber(takeInput.value, 1, 999) || 1 };
     roll = { ...take, startedAt: Date.now(), phase: 'starting', confirmed: {}, failed: {}, marks: [] };
+    saveRoll();
     root.classList.add('rolling');
     markTool.hidden = false;
     verdictBar.hidden = true;
@@ -380,6 +389,7 @@ export function renderDirector(app, params) {
     roll.phase = 'stopping';
     roll.stoppedAt = Date.now();
     const id = roll.id;
+    rememberStopped(id);
     sendUntil('rec.stop', { id }, (role) => actorRec[role]?.s === 'idle' || (actorRec[role]?.id && actorRec[role].id !== id), (failed) => {
       // 記錄這一鏡
       takeLog.upsert({
@@ -389,6 +399,7 @@ export function renderDirector(app, params) {
         files: pendingFiles[id] || { a: [], b: [] },
       });
       delete pendingFiles[id];
+      storage.set(rollKey, null); // 這一鏡結束了，不用再接回
       markTool.hidden = true;
       showVerdict(id);
       if (failed.length) toast(`${failed.map((r) => nameOf[r]).join('、')} 沒有回應停錄指令，可能還在錄，請到現場確認。`, { tone: 'error', ms: 8000 });
@@ -504,6 +515,48 @@ export function renderDirector(app, params) {
       alerted = true;
       toast('有不明的裝置在看畫面。打開「邀請連結」查看，必要時建立新的拍攝房間。', { tone: 'error', ms: 8000 });
     }
+  }
+
+  // ── 斷線、重新整理之後接得回來 ──
+  // 進行中的這一鏡存在這台電腦，導演頁面被系統重新整理（iPad 在背景太久常發生）也能接著喊 CUT
+  function saveRoll() {
+    if (!roll) return;
+    const { id, scene, takeNo, startedAt, marks } = roll;
+    storage.set(rollKey, { id, scene, takeNo, startedAt, marks });
+  }
+  // 喊過停的鏡頭（最近 50 個）：演員斷線時沒收到停錄，連回來後還在錄這些，就補送停錄
+  const stoppedKey = `zhizi.stopped.${params.room}`;
+  const stoppedTakes = new Set(storage.get(stoppedKey, []));
+  function rememberStopped(id) {
+    stoppedTakes.add(id);
+    storage.set(stoppedKey, [...stoppedTakes].slice(-50));
+  }
+  const orphanSentAt = {};
+  const orphanToasted = new Set();
+  function stopOrphan(role, rec) {
+    if (rec?.s !== 'recording' || !rec.id || roll?.id === rec.id || !stoppedTakes.has(rec.id)) return;
+    if (Date.now() - (orphanSentAt[role] || 0) < 2000) return; // 兩秒最多補送一次
+    orphanSentAt[role] = Date.now();
+    net.send(makeDirectorCommand(params.key, 'rec.stop', { id: rec.id }), { streamID: sidOf[role] });
+    const key = `${rec.id}:${role}`;
+    if (!orphanToasted.has(key)) {
+      orphanToasted.add(key);
+      toast(`${nameOf[role]} 連回來了，那一鏡還在錄，已補送停錄`, { ms: 6000 });
+    }
+  }
+  // 頁面重新整理前還在錄：接回這一鏡（四小時內）
+  const savedRoll = storage.get(rollKey, null);
+  if (savedRoll?.id && Date.now() - savedRoll.startedAt < 4 * 3600 * 1000) {
+    roll = { ...savedRoll, marks: Array.isArray(savedRoll.marks) ? savedRoll.marks : [], phase: 'rolling', confirmed: {}, failed: {} };
+    sceneInput.value = roll.scene;
+    takeInput.value = String(roll.takeNo);
+    root.classList.add('rolling');
+    markTool.hidden = false;
+    sophon.setAttribute('aria-label', '按住半秒喊 CUT');
+    sceneInput.disabled = true;
+    takeInput.disabled = true;
+    toast('接回錄影中的這一鏡，要停的時候一樣按住智子喊 CUT', { ms: 6000 });
+    refreshRecUi();
   }
 
   (async () => {

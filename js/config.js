@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.5.0', // 無聲 Action 倒數、按住喊 CUT、iPad mini 與 iPhone 版面
+  version: '0.5.1', // 斷線後補送停錄、導演重新整理接回這一鏡、一直自動重連
 };
 
 // VDO.Ninja 連線設定
