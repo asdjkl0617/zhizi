@@ -40,6 +40,29 @@ export function toast(message, { tone = 'info', ms = 2600 } = {}) {
 }
 
 /** 複製文字到剪貼簿；不支援 Clipboard API 的瀏覽器改用舊方法 */
+/**
+ * 分享一條連結：iPad、iPhone、Mac 會跳出系統的分享選單，可以直接 AirDrop。
+ * 瀏覽器不支援分享時改成複製。回傳 'shared' | 'copied' | 'cancelled' | 'failed'。
+ */
+export async function shareLink({ title, url }) {
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, url });
+      return 'shared';
+    } catch (err) {
+      if (err?.name === 'AbortError') return 'cancelled'; // 自己關掉分享選單
+      // 其他錯誤（例如不允許）就改用複製
+    }
+  }
+  return (await copyText(url)) ? 'copied' : 'failed';
+}
+
+/** 分享結果 → 提示字 */
+export function shareToast(result, who) {
+  if (result === 'copied') toast(`這台不能直接分享，已複製「${who}」的連結`);
+  else if (result === 'failed') toast('分享和複製都失敗了，請長按連結手動複製', { tone: 'error' });
+}
+
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);

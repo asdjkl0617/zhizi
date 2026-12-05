@@ -11,7 +11,7 @@ import { ROLE, REC_ACK, streamIdOf } from '../config.js';
 import { buildLinks, makeDirectorCommand } from '../links.js';
 import { createNet } from '../net.js';
 import { formatElapsed, formatBytes } from '../recorder.js';
-import { el, mount, toast, clock, copyText, cleanText, cleanNumber, randomId, storage } from '../util.js';
+import { el, mount, toast, clock, copyText, cleanText, cleanNumber, randomId, storage, shareLink, shareToast } from '../util.js';
 import { createMonitor, describeStatus } from './monitor.js';
 import { SelfMedia, PEER_VIDEO, createRoster, createMediaButtons, broadcastPresence, iconSpeaker, iconChat, svgIcon } from '../meet.js';
 import { ChatBook } from '../chat.js';
@@ -627,9 +627,11 @@ function buildLinksSheet(params, whoList) {
     sheet.append(
       el('h2', {}, '邀請連結'),
       ...rows.map(([who, link]) => {
+        const share = el('button', { type: 'button', class: 'btn small primary' }, '分享');
+        share.addEventListener('click', async () => shareToast(await shareLink({ title: `${who}的智子連結`, url: link }), who));
         const b = el('button', { type: 'button', class: 'btn small' }, '複製');
         b.addEventListener('click', async () => toast((await copyText(link)) ? `已複製「${who}」的連結` : '複製失敗'));
-        return el('div', { class: 'sheet-row' }, el('span', {}, who), b);
+        return el('div', { class: 'sheet-row' }, el('span', {}, who), el('div', { class: 'sheet-actions' }, share, b));
       }),
       el('h2', { class: 'sheet-sub' }, '正在看的人'),
       whoList,

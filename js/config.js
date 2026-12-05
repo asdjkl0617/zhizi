@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.6.1', // 自己的名字標籤、同一條連結開在兩台的提醒與自動重試
+  version: '0.6.2', // AirDrop 分享連結
 };
 
 // VDO.Ninja 連線設定

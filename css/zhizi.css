@@ -762,3 +762,7 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .gate-frame .self-name { left: 10px; bottom: 10px; font-size: 14px; padding: 2px 10px; }
 /* 上方提醒字太長時換行，不要超出手機螢幕 */
 .call-banner { max-width: calc(100vw - 28vw - 60px); white-space: normal; text-align: center; line-height: 1.4; }
+
+/* 邀請連結：分享（AirDrop）和複製並排 */
+.sheet-actions { display: flex; gap: 6px; }
+.link-actions { flex-wrap: wrap; }

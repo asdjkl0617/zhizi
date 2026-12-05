@@ -2,7 +2,7 @@
 
 import { ROLE, APP } from '../config.js';
 import { createSession, listSessions, getSession, deleteSession, buildLinks } from '../links.js';
-import { el, mount, toast, copyText } from '../util.js';
+import { el, mount, toast, copyText, shareLink, shareToast } from '../util.js';
 
 export function renderHome(app, { sessionId } = {}) {
   document.body.dataset.theme = 'sophon';
@@ -91,6 +91,9 @@ function linkRow({ role, title, note, link }) {
     qrBox.hidden = !open;
     qrButton.setAttribute('aria-expanded', String(open));
   });
+  // 分享：iPad 上按下去跳出分享選單，直接 AirDrop 給手機、電腦或組員
+  const shareButton = el('button', { type: 'button', class: 'btn small primary' }, '分享');
+  shareButton.addEventListener('click', async () => shareToast(await shareLink({ title: `${title}的智子連結`, url: link }), title));
   const copyButton = el('button', { type: 'button', class: 'btn small' }, '複製連結');
   copyButton.addEventListener('click', async () => {
     const ok = await copyText(link);
@@ -101,7 +104,8 @@ function linkRow({ role, title, note, link }) {
       el('strong', {}, title),
       el('span', { class: 'note' }, note),
     ),
-    el('div', { class: 'link-actions' }, copyButton, qrButton),
+    // 導演連結含有開錄的權限，不放分享鈕，避免一不小心 AirDrop 給組員
+    el('div', { class: 'link-actions' }, role === ROLE.DIRECTOR ? null : shareButton, copyButton, qrButton),
     qrBox,
   );
 }
