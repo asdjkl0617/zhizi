@@ -347,7 +347,8 @@ export function renderDirector(app, params) {
     roll.cutAt = Date.now() - roll.startedAt;
     hintUntil = 0;
     clearTimeout(roll.actionTimer);
-    net.send(makeDirectorCommand(params.key, 'cue.cut', { id: roll.id }));
+    // 帶上「幾毫秒後停」：演員自己倒數停錄，導演的 iPad 就算剛好鎖螢幕也不會停不下來
+    net.send(makeDirectorCommand(params.key, 'cue.cut', { id: roll.id, stopIn: tail * 1000 }));
     cue.cut();
     root.classList.add('cutting');
     sophon.setAttribute('aria-label', 'CUT 了，稍後停錄');
@@ -469,7 +470,7 @@ export function renderDirector(app, params) {
       const recording = r?.s === 'recording';
       if (recording) {
         mon.setRec('on', formatElapsed((r.el || 0) + (Date.now() - (r.at || Date.now()))));
-      } else if (roll && roll.phase !== 'stopping' && (roll.failed[role] || Date.now() - roll.startedAt > 3000)) {
+      } else if (roll && (roll.phase === 'starting' || roll.phase === 'rolling') && (roll.failed[role] || Date.now() - roll.startedAt > 3000)) {
         mon.setRec('missing', '沒有在錄');
       } else if (r?.lastSaved && !roll) {
         mon.setRec('saved', `已存 ${formatBytes(r.lastSaved.bytes)}`);

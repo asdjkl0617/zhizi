@@ -13,9 +13,11 @@
 // 讓檔案的時間不中斷；每一鏡補了幾格會記在 take.filled。
 //
 // 事件：
-//   state   { state: 'idle' | 'starting' | 'recording' | 'stopping', take }
-//   error   { message }
-//   saved   { take }
+//   state       { state: 'idle' | 'starting' | 'recording' | 'stopping', take }
+//   error       { message }
+//   saved       { take }
+//   unexpected  錄影器自己停了（例如編碼器出錯）：外面要馬上接下一段
+//   audiolost   錄影的聲音被系統結束：外面要換新麥克風、接下一段
 
 import { RECORD } from './config.js';
 import { putTake, addChunk } from './store.js';
@@ -77,16 +79,23 @@ export class Recorder extends EventTarget {
       recordStream = await this.#buildCanvasStream(videoTrack);
       this.mode = 'canvas';
     } catch {
-      // 畫布管線失敗時，退回直接錄相機（格率交給後製腳本修正）
+      // 畫布管線失敗時，退回直接錄相機（這時不能換鏡頭；格數不統計）
+      this.#teardownCanvas();
       recordStream = new MediaStream([videoTrack]);
       this.mode = 'direct';
+      this.frameMode = 'direct';
+      this.counts = { frames: 0, filled: 0 };
     }
     // 聲音用複製的軌道：演員在通話中按靜音，錄影的聲音不受影響
     const audioTrack = stream.getAudioTracks()[0];
     if (audioTrack) {
-      this.audioClone = audioTrack.clone();
-      this.audioClone.enabled = true;
-      recordStream.addTrack(this.audioClone);
+      const clone = audioTrack.clone();
+      clone.enabled = true;
+      this.audioClone = clone;
+      recordStream.addTrack(clone);
+      clone.addEventListener('ended', () => {
+        if (this.audioClone === clone && this.state === 'recording') this.emit('audiolost');
+      });
     }
 
     const recOptions = {
@@ -138,28 +147,37 @@ export class Recorder extends EventTarget {
       this.emit('error', { message: '本機儲存不能用，這顆鏡頭先存在記憶體，請別錄太長' });
     }
 
+    // 這一顆鏡頭自己的資料：片段一律寫到這一顆，就算很晚才到、外面已經開了下一段也不會寫錯
+    const take = this.take;
+    const own = { memory: this.memoryChunks };
     let seq = 0;
     mr.ondataavailable = (e) => {
       if (!e.data || !e.data.size) return;
       const index = seq++;
       const blob = e.data;
-      this.take.bytes += blob.size;
-      this.take.chunks = seq;
-      this.take.lastChunkAt = Date.now();
+      take.bytes += blob.size;
+      take.chunks = seq;
+      take.lastChunkAt = Date.now();
       // 依序寫入，避免片段順序錯亂
       this.writeChain = this.writeChain.then(async () => {
-        if (this.memoryChunks) { this.memoryChunks.push(blob); return; }
+        if (own.memory) { own.memory.push(blob); return; }
         try {
-          await addChunk(this.take.id, index, blob);
-          await putTake(this.take);
+          await addChunk(take.id, index, blob);
+          await putTake(take);
         } catch (err) {
           // 空間不夠：之後的片段改存記憶體，前面已存的仍在
-          this.memoryChunks = [blob];
+          own.memory = [blob];
+          if (this.take === take) this.memoryChunks = own.memory;
           this.emit('error', { message: `儲存空間不夠了（${err?.name || '寫入失敗'}），請盡快停錄並存檔` });
         }
       });
     };
+    this.own = own;
     mr.onerror = (e) => this.emit('error', { message: `錄影發生錯誤：${e.error?.name || '未知'}` });
+    // 不是我們叫它停的：通知外面馬上接下一段
+    mr.addEventListener('stop', () => {
+      if (this.mediaRecorder === mr && this.state === 'recording') this.emit('unexpected');
+    });
 
     mr.start(this.opt.sliceMs);
     this.#setState('recording');
@@ -172,6 +190,11 @@ export class Recorder extends EventTarget {
     video.muted = true;
     video.playsInline = true;
     video.setAttribute('playsinline', '');
+    video.setAttribute('aria-hidden', 'true');
+    // 放進頁面裡（極小、幾乎透明、在最底層）：Safari 對不在頁面上的影片，不保證會一格一格更新畫面
+    video.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1';
+    document.body.append(video);
+    this.video = video;
     video.srcObject = new MediaStream([videoTrack]);
     await video.play();
     // 等到拿到畫面尺寸
@@ -240,11 +263,14 @@ export class Recorder extends EventTarget {
       this.frameMode = 'source';
       let lastSource = performance.now();
       let lastSent = performance.now();
+      const t0 = performance.now();
+      let gotSource = false; // 瀏覽器有沒有真的一格一格通知
       const onFrame = () => {
         if (this.state === 'idle' || !this.video) return;
         drawFrame();
         send();
         this.counts.frames += 1;
+        gotSource = true;
         lastSource = lastSent = performance.now();
         this.frameCb = this.video.requestVideoFrameCallback(onFrame);
       };
@@ -260,7 +286,8 @@ export class Recorder extends EventTarget {
         if (now - lastSource > 250 && now - lastSent >= frameMs * 0.9) {
           drawFrame();
           send();
-          this.counts.filled += 1;
+          // 開錄 1.5 秒都沒收到過「新一格」的通知：這個瀏覽器不支援，改當固定節奏錄（照實記成錄到的格數）
+          if (!gotSource && now - t0 > 1500) { this.frameMode = 'timer'; this.counts.frames += 1; } else this.counts.filled += 1;
           lastSent = now;
         }
       }, frameMs / 2);
@@ -295,6 +322,18 @@ export class Recorder extends EventTarget {
     return true;
   }
 
+  /** 收掉畫布管線（停錄，或畫布失敗改直接錄時） */
+  #teardownCanvas() {
+    clearTimeout(this.timer);
+    clearInterval(this.timer);
+    this.timer = null;
+    try { if (this.frameCb) this.video?.cancelVideoFrameCallback?.(this.frameCb); } catch { /* 忽略 */ }
+    this.frameCb = 0;
+    this.arm = null;
+    if (this.video) { this.video.srcObject = null; this.video.remove(); this.video = null; }
+    this.canvas = null;
+  }
+
   /** 錄影用的聲音軌是否還活著（被系統結束就要分段） */
   get audioAlive() {
     return !this.audioClone || this.audioClone.readyState === 'live';
@@ -303,34 +342,34 @@ export class Recorder extends EventTarget {
   /** 停止錄影，等所有片段寫完，回傳鏡頭資訊 */
   async stop() {
     if (this.state !== 'recording') return this.take;
+    // 停的這一刻：時間和格數先記下來（等片段寫完可能要好幾秒，不能算進這一鏡）
+    const stopAt = Date.now();
+    const counts = { ...this.counts };
+    const frameMode = this.frameMode;
     this.#setState('stopping');
     const mr = this.mediaRecorder;
     await new Promise((resolve) => {
+      if (mr.state === 'inactive') { resolve(); return; } // 錄影器已經自己停了
       mr.addEventListener('stop', resolve, { once: true });
       try { mr.stop(); } catch { resolve(); }
-      setTimeout(resolve, 5000); // 保險：最多等 5 秒
+      setTimeout(resolve, 15000); // 保險：最多等 15 秒（高位元率的最後一段比較大）
     });
+    this.#teardownCanvas();
     await this.writeChain;
-    clearTimeout(this.timer);
-    clearInterval(this.timer);
-    this.timer = null;
-    try { if (this.frameCb) this.video?.cancelVideoFrameCallback?.(this.frameCb); } catch { /* 忽略 */ }
-    this.frameCb = 0;
-    this.arm = null;
     this.audioClone?.stop();
     this.audioClone = null;
-    if (this.video) { this.video.srcObject = null; this.video = null; }
-    this.canvas = null;
+    this.memoryChunks = this.own?.memory || this.memoryChunks;
 
-    this.take.stoppedAt = Date.now();
+    this.take.stoppedAt = stopAt;
     this.take.status = 'done';
-    this.take.frames = this.counts.frames;
-    this.take.filled = this.counts.filled;
+    this.take.frames = counts.frames;
+    this.take.filled = counts.filled;
+    this.take.frameMode = frameMode;
     const sec = (this.take.stoppedAt - this.take.startedAt) / 1000;
     this.take.mbps = sec > 0 ? Math.round((this.take.bytes * 8) / sec / 1e5) / 10 : 0; // 實際平均位元率
     // 少了幾格：照相機格率，這段時間應該有幾格，減掉真的錄到的和補上的（裝置忙不過來時會掉格）
     const expected = Math.round(sec * (this.take.fps || this.opt.fps));
-    this.take.dropped = Math.max(0, expected - this.counts.frames - this.counts.filled);
+    this.take.dropped = frameMode === 'direct' ? 0 : Math.max(0, expected - counts.frames - counts.filled);
     if (this.memoryChunks) this.take.memory = true;
     try { await putTake(this.take); } catch { /* 記憶體模式 */ }
     const take = this.take;

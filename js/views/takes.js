@@ -42,7 +42,8 @@ export async function saveTake(take, { preferShare = isPhone() } = {}) {
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  // 幾 GB 的檔案可能要讀好幾分鐘，太早收回網址下載會失敗
+  setTimeout(() => URL.revokeObjectURL(url), 10 * 60_000);
   return 'downloaded';
 }
 
@@ -81,22 +82,27 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
   function row(take) {
     const dur = take.stoppedAt ? take.stoppedAt - take.startedAt : 0;
     const statusText = take.status === 'recording' ? '錄影中' : take.status === 'interrupted' ? '中斷（已存的部分可以存檔）' : '';
-    const save = el('button', { type: 'button', class: 'btn small star' }, isPhone() ? '存到手機' : '下載');
+    // 手機兩種存法：分享選單（存到相簿）和下載到「檔案」App。很大的檔案分享選單可能失敗，就改用下載
+    const save = el('button', { type: 'button', class: 'btn small star' }, isPhone() ? '存到相簿' : '下載');
+    const download = isPhone() ? el('button', { type: 'button', class: 'btn small' }, '存到檔案') : null;
     const del = el('button', { type: 'button', class: 'btn small ghost' }, '刪除');
     save.disabled = take.status === 'recording';
-    save.addEventListener('click', async () => {
-      save.disabled = true;
-      save.textContent = '準備中…';
+    if (download) download.disabled = take.status === 'recording';
+    const runSave = async (button, label, preferShare) => {
+      button.disabled = true;
+      button.textContent = '準備中…';
       try {
-        const result = await saveTake(take);
-        if (result !== 'cancelled') toast(result === 'shared' ? '已交給系統存檔' : '已開始下載');
+        const result = await saveTake(take, { preferShare });
+        if (result !== 'cancelled') toast(result === 'shared' ? '已交給系統存檔，請確認相簿裡看得到' : '已開始下載，請到「檔案」App 的下載項目確認');
       } catch (err) {
-        toast(`存檔失敗：${err.message}`, { tone: 'error', ms: 5000 });
+        toast(`存檔失敗：${err.message}${isPhone() ? '。請改按另一個存檔按鈕' : ''}`, { tone: 'error', ms: 7000 });
       } finally {
-        save.disabled = false;
-        save.textContent = isPhone() ? '存到手機' : '下載';
+        button.disabled = false;
+        button.textContent = label;
       }
-    });
+    };
+    save.addEventListener('click', () => runSave(save, isPhone() ? '存到相簿' : '下載', isPhone()));
+    download?.addEventListener('click', () => runSave(download, '存到檔案', false));
     // 刪除要按兩次
     let armed = false;
     let timer = null;
@@ -128,7 +134,7 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
           take.filled ? `補了 ${take.filled} 格（換鏡頭或停格）` : '',
         ].filter(Boolean).join('，')) : null,
       ),
-      el('div', { class: 'take-actions' }, save, del),
+      el('div', { class: 'take-actions' }, save, download, del),
     );
   }
 

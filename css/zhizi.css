@@ -746,3 +746,6 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 
 /* 錄影設定面板：相機沒照設定給時的提醒 */
 .cfg-warn { color: var(--warn); font-weight: 500; }
+
+/* 素材面板：第二個存檔按鈕用演員端的配色 */
+.takes-panel .take-actions .btn:not(.star):not(.ghost) { background: rgba(230, 236, 247, 0.1); color: var(--sky-text); border-color: rgba(230, 236, 247, 0.22); }

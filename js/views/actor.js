@@ -241,6 +241,8 @@ function showCall(ctx, remote) {
   let localCount = 0;
   let currentMeta = null; // 目前這一鏡（分段時沿用）
   let pendingSettings = null; // 錄影中收到、等停錄才套用的設定
+  let splitting = false; // 正在分段（這一段停、下一段開）
+  let swapping = 0; // 正在換相機的次數（排隊中）
 
   /** 套用導演推送的錄影設定（需要時重開相機或麥克風，通話不中斷） */
   async function applySettings(next) {
@@ -263,18 +265,35 @@ function showCall(ctx, remote) {
   }
 
   recorder.addEventListener('state', (e) => {
-    const on = e.detail.state === 'recording' || e.detail.state === 'stopping';
+    // 分段中（這一段停、下一段馬上開）還算在錄：紅框不閃、不恢復看其他人、不套用新設定
+    const on = e.detail.state === 'recording' || e.detail.state === 'stopping' || splitting;
     root.dataset.rec = on ? 'on' : 'off';
     recBtn.setAttribute('aria-pressed', String(on));
     setFocus(on);
     sendStatus();
-    // 錄影中收到的設定，停錄後才套用
-    if (e.detail.state === 'idle' && pendingSettings) {
+    // 錄影中收到的設定，整鏡停錄後才套用
+    if (e.detail.state === 'idle' && !splitting && pendingSettings) {
       const next = pendingSettings;
       pendingSettings = null;
       applySettings(next);
     }
   });
+  // 錄影器自己停了（編碼器出錯之類）：這一段先存起來，馬上接下一段，同一鏡檔名加 _2
+  let unexpectedTimes = [];
+  recorder.addEventListener('unexpected', () => {
+    // 30 秒內自己停超過 3 次：這台撐不住，不要一直重來，交給導演判斷（多半要把解析度或位元率調低）
+    unexpectedTimes = [...unexpectedTimes.filter((t) => Date.now() - t < 30_000), Date.now()];
+    if (unexpectedTimes.length > 3) {
+      recError = '錄影器一直停下來，請導演把這台的解析度或位元率調低';
+      toast(recError, { tone: 'error', ms: 8000 });
+      recorder.stop().then(sendStatus);
+      return;
+    }
+    toast('錄影器重新開始了，這一鏡會分成兩個檔案', { tone: 'error', ms: 6000 });
+    splitRecording();
+  });
+  // 錄影的聲音被系統結束：換新麥克風，接下一段
+  recorder.addEventListener('audiolost', () => { if (!swapping) swapAudio(); });
   recorder.addEventListener('error', (e) => {
     recError = e.detail.message;
     toast(recError, { tone: 'error', ms: 6000 });
@@ -338,7 +357,11 @@ function showCall(ctx, remote) {
 
   /** 聲音被系統中斷時：結束這一段，馬上用新的麥克風開下一段（同一鏡，檔名加 _2、_3） */
   async function splitRecording() {
-    if (recorder.state !== 'recording' || !currentMeta) return;
+    if (splitting || recorder.state !== 'recording' || !currentMeta) return;
+    splitting = true;
+    try { await doSplit(); } finally { splitting = false; }
+  }
+  async function doSplit() {
     const meta = currentMeta;
     meta.part += 1;
     await recorder.stop();
@@ -389,6 +412,8 @@ function showCall(ctx, remote) {
   net.addEventListener('viewers', (e) => { viewers = e.detail.list; sendStatus(); });
 
   const seenNonces = new Set();
+  let cutStopTimer = null;
+  ctx.cleanup.push(() => clearTimeout(cutStopTimer));
   net.addEventListener('data', async (e) => {
     const d = e.detail.data;
     if (!d || d.t !== 'cmd') return;
@@ -404,7 +429,8 @@ function showCall(ctx, remote) {
         if (!take) return;
         lastScene = take.scene;
         await startRecording(take);
-        reply({ s: recorder.state === 'recording' ? 'recording' : 'failed', id: take.id, err: recError });
+        // 重送的指令剛好遇到錄影器還在啟動：回「啟動中」，不要讓導演以為失敗
+        reply({ s: recorder.state === 'recording' ? 'recording' : recorder.state === 'starting' ? 'starting' : 'failed', id: take.id, err: recError });
         break;
       }
       case 'rec.stop': {
@@ -419,10 +445,18 @@ function showCall(ctx, remote) {
       case 'cue.action':
         cue.countdown();
         break;
-      case 'cue.cut':
-        // 只是畫面口令；真正停錄由導演幾秒後送 rec.stop，最後的表演才會完整錄進去
+      case 'cue.cut': {
         cue.cut();
+        // 導演說「幾秒後停」：這台自己倒數停錄（導演的 iPad 鎖螢幕、計時被系統暫停也不受影響）。
+        // 導演之後送的 rec.stop 是再確認一次；已經停了就不會重複。
+        const id = typeof d.id === 'string' ? d.id : '';
+        const stopIn = Number(d.stopIn);
+        if (id && Number.isFinite(stopIn) && stopIn >= 0 && stopIn <= 10_000 && recorder.take?.ref === id) {
+          clearTimeout(cutStopTimer);
+          cutStopTimer = setTimeout(() => stopRecording(id), stopIn);
+        }
         break;
+      }
       case 'sync':
         syncMark();
         reply({ s: 'synced', id: typeof d.id === 'string' ? d.id.slice(0, 24) : '' });
@@ -540,8 +574,21 @@ function showCall(ctx, remote) {
     showControls();
   });
 
-  /** 重新開相機並換進通話和錄影（不中斷） */
-  async function swapVideo(opts) {
+  /**
+   * 重新開相機並換進通話和錄影（不中斷）。
+   * 換鏡頭、相機中斷重開、套用新設定、從背景回來都會呼叫，所以一律排隊，一次只換一次。
+   * iPhone 開第二顆鏡頭時，系統會直接結束第一顆；換的過程中舊相機結束是正常的，不能當成「相機中斷」去復原。
+   */
+  let swapQueue = Promise.resolve();
+  function swapVideo(opts) {
+    const run = swapQueue.then(async () => {
+      swapping += 1;
+      try { return await doSwapVideo(opts); } finally { swapping -= 1; }
+    });
+    swapQueue = run.catch(() => {});
+    return run;
+  }
+  async function doSwapVideo(opts) {
     const oldTrack = ctx.stream?.getVideoTracks()[0];
     try {
       // 照順序放寬規格：先鎖格率，不行再放寬（見 media.js 的 videoAttempts）
@@ -591,6 +638,8 @@ function showCall(ctx, remote) {
   // 錄影不停：畫布會停在最後一格，等回到智子時自動重新開相機
   function watchTrack(track) {
     track?.addEventListener('ended', () => {
+      if (swapping) return; // 正在換相機：舊的那顆本來就會結束
+      if (track !== ctx.stream?.getVideoTracks()[0]) return; // 已經被換掉的舊相機
       if (document.visibilityState === 'visible') recover();
     });
   }
@@ -599,7 +648,7 @@ function showCall(ctx, remote) {
 
   let recovering = false;
   async function recover() {
-    if (recovering) return;
+    if (recovering || swapping) return;
     recovering = true;
     try {
       const dead = (t) => !t || t.readyState === 'ended' || t.muted;
