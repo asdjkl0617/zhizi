@@ -1,9 +1,16 @@
-// 智子：錄影器（24 格畫布管線）
+// 智子：錄影器（畫布管線，相機來一格就錄一格）
 //
-// 為什麼不直接錄相機？
-//   瀏覽器的格率只是「要求」，Safari 常常不照做，錄出來忽快忽慢。
-//   所以我們把相機畫面依照固定的 24 格節奏畫到一張畫布上，再錄這張畫布。
-//   順便解決 iOS 26.6 前鏡頭直拿時，錄出來的檔案橫躺的問題（畫布照實際看到的方向畫）。
+// 12/5 起手機和電腦是主鏡頭，要最原始的畫面：
+//   - 不換算格率：相機每送來一格新畫面，就原樣畫到畫布上、送進錄影器一格（requestVideoFrameCallback）。
+//     相機鎖在 24 格，檔案就是相機拍的那 24 格。
+//   - 畫布照相機實際的大小，不縮放（除非導演指定了較小的解析度）。
+//
+// 為什麼還要經過畫布，不直接錄相機？
+//   1. 錄影中要能換前後鏡頭：直接錄相機時，換鏡頭等於換掉影像軌，錄影器會停；畫布不會。
+//   2. iOS 26.6 前鏡頭直接錄，檔案會橫躺而且沒有旋轉標記；畫布照實際看到的方向畫，就沒有這個問題。
+//
+// 只有相機「完全沒有新畫面」超過 0.25 秒（換鏡頭的那一下、被系統中斷），才會補上前一格，
+// 讓檔案的時間不中斷；每一鏡補了幾格會記在 take.filled。
 //
 // 事件：
 //   state   { state: 'idle' | 'starting' | 'recording' | 'stopping', take }
@@ -25,6 +32,9 @@ export class Recorder extends EventTarget {
     this.canvas = null;
     this.audioClone = null;
     this.writeChain = Promise.resolve();
+    this.frameCb = 0; // requestVideoFrameCallback 的編號
+    this.arm = null; // 重新掛上「每一格」的監聽（換畫面來源時用）
+    this.counts = { frames: 0, filled: 0 };
     this.memoryChunks = null; // 本機儲存寫不進去時的備援
     this.mode = 'canvas';
   }
@@ -107,7 +117,10 @@ export class Recorder extends EventTarget {
       mode: this.mode,
       width: this.canvas?.width || videoTrack.getSettings?.().width || 0,
       height: this.canvas?.height || videoTrack.getSettings?.().height || 0,
-      fps: this.opt.fps,
+      fps: Math.round((videoTrack.getSettings?.().frameRate || this.opt.fps) * 1000) / 1000, // 相機實際給的格率
+      frameMode: this.frameMode, // 'source'：相機一格錄一格；'timer'：舊瀏覽器退回固定節奏
+      frames: 0,
+      filled: 0,
       crop: this.opt.cropRatio || 0,
       mirror: !!this.opt.mirror,
       startedAt: Date.now(),
@@ -153,7 +166,7 @@ export class Recorder extends EventTarget {
     return this.take;
   }
 
-  /** 建立畫布管線：固定 24 格節奏把相機畫面畫到畫布 */
+  /** 建立畫布管線：相機每來一格新畫面就畫一格（不換算格率） */
   async #buildCanvasStream(videoTrack) {
     const video = document.createElement('video');
     video.muted = true;
@@ -165,7 +178,7 @@ export class Recorder extends EventTarget {
     for (let i = 0; i < 50 && !(video.videoWidth && video.videoHeight); i++) await sleep(40);
     if (!video.videoWidth || !video.videoHeight) throw new Error('拿不到畫面尺寸');
 
-    // 依實際看到的方向決定畫布尺寸；有裁切比例時取畫面中央那一塊；最長邊不超過上限
+    // 依實際看到的方向決定畫布尺寸；有裁切比例時取畫面中央那一塊；超過上限才縮小
     const ratio = this.opt.cropRatio || 0;
     const cropOf = (vw, vh) => {
       if (!ratio) return { sx: 0, sy: 0, sw: vw, sh: vh };
@@ -187,8 +200,9 @@ export class Recorder extends EventTarget {
     if (!ctx || typeof canvas.captureStream !== 'function') throw new Error('不支援畫布錄影');
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingQuality = 'high';
 
-    // 優先用手動送格（requestFrame），格數最準；不支援時讓瀏覽器以 24 格取樣
+    // 手動送格（requestFrame）：畫一格才送一格，錄影器不會自己多抓或少抓
     let canvasStream = canvas.captureStream(0);
     let canvasTrack = canvasStream.getVideoTracks()[0];
     const manual = typeof canvasTrack?.requestFrame === 'function';
@@ -201,42 +215,83 @@ export class Recorder extends EventTarget {
     // 錄影也要鏡像時，整張畫布左右翻轉
     if (this.opt.mirror) { ctx.translate(w, 0); ctx.scale(-1, 1); }
 
-    const frameMs = 1000 / this.opt.fps;
-    let next = performance.now();
-    const draw = () => {
-      if (this.state === 'idle') return;
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
-      if (vw && vh) {
-        // 先依比例取中央，再等比縮放置中（畫面方向中途改變時不會變形）
-        const c = cropOf(vw, vh);
-        const s = Math.min(w / c.sw, h / c.sh);
-        const dw = c.sw * s;
-        const dh = c.sh * s;
-        if (dw < w - 1 || dh < h - 1) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); }
-        try { ctx.drawImage(video, c.sx, c.sy, c.sw, c.sh, (w - dw) / 2, (h - dh) / 2, dw, dh); } catch { /* 單格失敗略過 */ }
-      }
-      if (manual) { try { canvasTrack.requestFrame(); } catch { /* 忽略 */ } }
-      // 以「預定時間」累加，不會越跑越慢
-      next += frameMs;
-      const wait = next - performance.now();
-      if (wait < -frameMs * 4) next = performance.now(); // 落後太多（例如頁面曾被暫停）就重新對齊
-      this.timer = setTimeout(draw, Math.max(0, wait));
+    const drawFrame = () => {
+      const v = this.video;
+      const vw = v?.videoWidth;
+      const vh = v?.videoHeight;
+      if (!vw || !vh) return;
+      // 先依比例取中央，再等比縮放置中（換鏡頭後尺寸不同時不會變形）
+      const c = cropOf(vw, vh);
+      const k = Math.min(w / c.sw, h / c.sh);
+      const dw = c.sw * k;
+      const dh = c.sh * k;
+      if (dw < w - 1 || dh < h - 1) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); }
+      try { ctx.drawImage(v, c.sx, c.sy, c.sw, c.sh, (w - dw) / 2, (h - dh) / 2, dw, dh); } catch { /* 單格失敗略過 */ }
     };
+    const send = () => { if (manual) { try { canvasTrack.requestFrame(); } catch { /* 忽略 */ } } };
+
     this.video = video;
     this.canvas = canvas;
-    draw();
+    this.counts = { frames: 0, filled: 0 };
+    const frameMs = 1000 / this.opt.fps;
+
+    if (manual && typeof video.requestVideoFrameCallback === 'function') {
+      // ── 相機一格錄一格 ──
+      this.frameMode = 'source';
+      let lastSource = performance.now();
+      let lastSent = performance.now();
+      const onFrame = () => {
+        if (this.state === 'idle' || !this.video) return;
+        drawFrame();
+        send();
+        this.counts.frames += 1;
+        lastSource = lastSent = performance.now();
+        this.frameCb = this.video.requestVideoFrameCallback(onFrame);
+      };
+      this.arm = () => {
+        try { if (this.frameCb) this.video?.cancelVideoFrameCallback?.(this.frameCb); } catch { /* 忽略 */ }
+        this.frameCb = this.video?.requestVideoFrameCallback(onFrame) || 0;
+      };
+      this.arm();
+      // 補格：相機超過 0.25 秒沒有新畫面才補，照設定的格率補上一格，檔案時間不中斷
+      this.timer = setInterval(() => {
+        if (this.state === 'idle') return;
+        const now = performance.now();
+        if (now - lastSource > 250 && now - lastSent >= frameMs * 0.9) {
+          drawFrame();
+          send();
+          this.counts.filled += 1;
+          lastSent = now;
+        }
+      }, frameMs / 2);
+    } else {
+      // ── 舊瀏覽器：退回固定節奏取樣 ──
+      this.frameMode = 'timer';
+      let next = performance.now();
+      const tick = () => {
+        if (this.state === 'idle') return;
+        drawFrame();
+        send();
+        this.counts.frames += 1;
+        next += frameMs;
+        const wait = next - performance.now();
+        if (wait < -frameMs * 4) next = performance.now();
+        this.timer = setTimeout(tick, Math.max(0, wait));
+      };
+      tick();
+    }
     return new MediaStream([canvasTrack]);
   }
 
   /**
-   * 換掉錄影的畫面來源（相機被系統中斷、重新打開之後用）。
-   * 畫布管線會繼續以 24 格節奏錄，中間那段是最後一格的停格，檔案不會斷。
+   * 換掉錄影的畫面來源：錄影中換前後鏡頭，或相機被系統中斷、重新打開之後用。
+   * 錄影不停；換的那一下（通常不到一秒）會補上前一格，檔案不會斷。
    */
   async setSource(videoTrack) {
     if (!this.video || !videoTrack) return false;
     this.video.srcObject = new MediaStream([videoTrack]);
     try { await this.video.play(); } catch { /* 下一格再試 */ }
+    this.arm?.(); // 新的來源重新掛上「每一格」的監聽
     return true;
   }
 
@@ -257,7 +312,11 @@ export class Recorder extends EventTarget {
     });
     await this.writeChain;
     clearTimeout(this.timer);
+    clearInterval(this.timer);
     this.timer = null;
+    try { if (this.frameCb) this.video?.cancelVideoFrameCallback?.(this.frameCb); } catch { /* 忽略 */ }
+    this.frameCb = 0;
+    this.arm = null;
     this.audioClone?.stop();
     this.audioClone = null;
     if (this.video) { this.video.srcObject = null; this.video = null; }
@@ -265,6 +324,13 @@ export class Recorder extends EventTarget {
 
     this.take.stoppedAt = Date.now();
     this.take.status = 'done';
+    this.take.frames = this.counts.frames;
+    this.take.filled = this.counts.filled;
+    const sec = (this.take.stoppedAt - this.take.startedAt) / 1000;
+    this.take.mbps = sec > 0 ? Math.round((this.take.bytes * 8) / sec / 1e5) / 10 : 0; // 實際平均位元率
+    // 少了幾格：照相機格率，這段時間應該有幾格，減掉真的錄到的和補上的（裝置忙不過來時會掉格）
+    const expected = Math.round(sec * (this.take.fps || this.opt.fps));
+    this.take.dropped = Math.max(0, expected - this.counts.frames - this.counts.filled);
     if (this.memoryChunks) this.take.memory = true;
     try { await putTake(this.take); } catch { /* 記憶體模式 */ }
     const take = this.take;

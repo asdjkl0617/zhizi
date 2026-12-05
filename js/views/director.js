@@ -97,6 +97,7 @@ export function renderDirector(app, params) {
   const names = { a: params.nameA, b: params.nameB };
   const takeLog = createTakeLog(params.room);
   const pendingFiles = {}; // 檔名比場記先到時先放這裡：id → { a:[], b:[] }
+  const pendingSpecs = {}; // 實際規格比場記先到時先放這裡：id → { a, b }
   const dset = loadDirectorSettings(params.room);
   const settingsPanel = createSettingsPanel({
     initial: dset,
@@ -265,7 +266,7 @@ export function renderDirector(app, params) {
         actorCfg[role] = { cfg: safe.cfg, pend: safe.pend };
         monOf[role].setGuide(ratioOf(safe.cfg.ar));
       }
-      settingsPanel.setState(role, { cfg: safe.cfg, pend: safe.pend, w: safe.w, h: safe.h, fps: safe.fps, recW: safe.rec?.w, recH: safe.rec?.h });
+      settingsPanel.setState(role, { cfg: safe.cfg, pend: safe.pend, w: safe.w, h: safe.h, fps: safe.fps, cap: safe.cap, recW: safe.rec?.w, recH: safe.rec?.h });
       updateWatchers();
       refreshRecUi();
     } else if (d.t === 'rec') {
@@ -276,6 +277,13 @@ export function renderDirector(app, params) {
       if (s === 'recording') actorRec[role] = { ...prev, s: 'recording', id, el: 0, err: '', at: Date.now() };
       else if (s === 'stopped' || s === 'saved') actorRec[role] = { ...prev, s: 'idle', at: Date.now(), lastSaved: s === 'saved' ? { id, bytes: cleanNumber(d.bytes, 0, 1e12) } : prev.lastSaved };
       // 記下這一鏡的檔名（場記用）
+      if (s === 'saved' && id && d.spec && typeof d.spec === 'object') {
+        const spec = specText(d.spec);
+        if (!takeLog.setSpec(id, role, spec)) {
+          pendingSpecs[id] = pendingSpecs[id] || {};
+          pendingSpecs[id][role] = spec;
+        }
+      }
       if (s === 'saved' && id && typeof d.name === 'string') {
         if (takeLog.addFile(id, role, d.name)) {
           // 斷線時停錄指令沒送到、連回來才停的：場記上的「沒有回應」改回有錄
@@ -397,8 +405,10 @@ export function renderDirector(app, params) {
         result: Object.fromEntries(roles.map((r) => [r, roll.failed[r] ? 'failed' : 'ok'])),
         marks: roll.marks,
         files: pendingFiles[id] || { a: [], b: [] },
+        specs: pendingSpecs[id] || {},
       });
       delete pendingFiles[id];
+      delete pendingSpecs[id];
       storage.set(rollKey, null); // 這一鏡結束了，不用再接回
       markTool.hidden = true;
       showVerdict(id);
@@ -626,6 +636,25 @@ function buildLinksSheet(params, whoList) {
   return sheet;
 }
 
+/** 演員回報的實際規格 → 一行字（來自網路，數字都先清理） */
+function specText(spec) {
+  const w = cleanNumber(spec.w, 0, 16384);
+  const h = cleanNumber(spec.h, 0, 16384);
+  const fps = cleanNumber(spec.fps, 0, 480);
+  const mbps = cleanNumber(spec.mbps, 0, 1000);
+  const dropped = cleanNumber(spec.dropped, 0, 1e7);
+  const filled = cleanNumber(spec.filled, 0, 1e7);
+  const frames = cleanNumber(spec.frames, 0, 1e8);
+  const parts = [];
+  if (w && h) parts.push(`${w}×${h}`);
+  if (fps) parts.push(`${Math.round(fps * 1000) / 1000} 格`);
+  if (mbps) parts.push(`平均 ${mbps} Mbps`);
+  // 掉超過 1%（或 2 格以上）才提，偶爾一格是計時誤差
+  if (dropped > Math.max(2, frames * 0.01)) parts.push(`掉了約 ${dropped} 格`);
+  if (filled) parts.push(`補了 ${filled} 格`);
+  return parts.join('，');
+}
+
 /** 演員回報的狀態來自網路，先清理成安全的格式再使用 */
 function sanitizeStatus(d) {
   const rec = d.rec && typeof d.rec === 'object' ? {
@@ -648,6 +677,7 @@ function sanitizeStatus(d) {
     who: Array.isArray(d.who) ? d.who.slice(0, 12).map((x) => cleanText(x, 24)) : [],
     rec,
     cfg: d.cfg && typeof d.cfg === 'object' ? sanitizeSettings(d.cfg) : null,
+    cap: d.cap && typeof d.cap === 'object' ? { w: cleanNumber(d.cap.w, 0, 16384), h: cleanNumber(d.cap.h, 0, 16384), fps: cleanNumber(d.cap.fps, 0, 480) } : null,
     pend: d.pend === true,
   };
 }

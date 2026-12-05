@@ -121,6 +121,12 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
       el('div', { class: 'take-meta' },
         el('strong', {}, take.name),
         el('span', {}, [formatElapsed(dur), formatBytes(take.bytes), statusText].filter(Boolean).join('，')),
+        take.width && take.height ? el('span', {}, [
+          `${take.width}×${take.height}`,
+          take.fps ? `${take.fps} 格` : '',
+          take.mbps ? `平均 ${take.mbps} Mbps` : '',
+          take.filled ? `補了 ${take.filled} 格（換鏡頭或停格）` : '',
+        ].filter(Boolean).join('，')) : null,
       ),
       el('div', { class: 'take-actions' }, save, del),
     );

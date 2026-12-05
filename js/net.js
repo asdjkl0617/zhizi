@@ -477,7 +477,7 @@ export class MockNet extends BaseNet {
       } else if (data.c === 'rec.stop') {
         const bytes = Math.round((Date.now() - r.start) * 1000);
         Object.assign(r, { s: 'idle' });
-        reply({ s: 'saved', id: data.id, bytes, name: `S1_T01_${role === 'a' ? '戶外' : '房間'}_模擬.mp4` });
+        reply({ s: 'saved', id: data.id, bytes, name: `S1_T01_${role === 'a' ? '戶外' : '房間'}_模擬.mp4`, spec: { w: role === 'a' ? 1080 : 1920, h: role === 'a' ? 1920 : 1080, fps: 24, mbps: 58.4, frames: 240, dropped: role === 'a' ? 0 : 12, filled: role === 'a' ? 18 : 0 } });
       } else if (data.c === 'settings.set' && data.s) {
         this.mockCfg[role] = data.s;
       }

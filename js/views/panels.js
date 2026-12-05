@@ -112,13 +112,23 @@ export function createSettingsPanel({ initial, names, onApply, onFlow, onClose }
     toggle() { root.hidden = !root.hidden; return !root.hidden; },
     close() { root.hidden = true; },
     /** 更新某位演員回報的狀態 */
-    setState(role, { cfg, pend, w, h, fps, recW, recH }) {
+    setState(role, { cfg, pend, w, h, fps, cap, recW, recH }) {
       if (!cfg) { stateLine[role].textContent = '還沒連上'; return; }
       const parts = [`要求：${describeSettings(cfg)}`];
+      if (cap?.w && cap?.h) parts.push(`這顆相機最高：${Math.max(cap.w, cap.h)}×${Math.min(cap.w, cap.h)}${cap.fps ? `，${Math.round(cap.fps)} 格` : ''}`);
       if (w && h) parts.push(`相機實際：${w}×${h}，${fps ? `${Math.round(fps * 100) / 100} 格` : '格率未知'}`);
+      // 格率不換算：相機沒照設定給，檔案就是相機給的格率，要讓導演知道
+      const fpsOff = fps && Math.abs(fps - cfg.fps) > 0.05;
+      const resOff = typeof cfg.res === 'number' && w && h && Math.min(w, h) < cfg.res - 1;
       if (recW && recH) parts.push(`這一鏡錄出：${recW}×${recH}`);
       if (pend) parts.push('有新設定，停錄後套用');
-      stateLine[role].replaceChildren(...parts.flatMap((t, i) => (i ? [el('br'), t] : [t])));
+      const warn = [];
+      if (fpsOff) warn.push(`相機給的是 ${Math.round(fps * 100) / 100} 格，不是 ${cfg.fps} 格。智子不換算，檔案就是 ${Math.round(fps * 100) / 100} 格`);
+      if (resOff) warn.push(`相機給不到 ${cfg.res}p，只有 ${Math.min(w, h)}p`);
+      stateLine[role].replaceChildren(
+        ...parts.flatMap((t, i) => (i ? [el('br'), t] : [t])),
+        ...warn.flatMap((t) => [el('br'), el('strong', { class: 'cfg-warn' }, t)]),
+      );
     },
   };
 }
@@ -168,7 +178,9 @@ export function createLogPanel(log, { names, sessionName, onClose }) {
     const files = ['a', 'b'].map((r) => {
       const names_ = e.files?.[r] || [];
       const status = e.result?.[r] === 'failed' ? '沒有回應' : names_.length ? names_.join('、') : '等待檔名';
-      return el('li', { class: e.result?.[r] === 'failed' ? 'danger-text' : '' }, `${names[r]}：${status}`);
+      const spec = e.specs?.[r];
+      return el('li', { class: e.result?.[r] === 'failed' || /掉了/.test(spec || '') ? 'danger-text' : '' },
+        `${names[r]}：${status}`, spec ? el('br') : null, spec ? `　${spec}` : null);
     });
     return el('li', { class: `log-row verdict-${e.verdict || 'none'}` },
       el('div', { class: 'log-head' },

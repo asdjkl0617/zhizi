@@ -14,7 +14,7 @@
 import { ROLE, STORE, CAPTURE, STATUS_INTERVAL_MS, streamIdOf } from '../config.js';
 import { acceptDirectorCommand } from '../links.js';
 import { createNet } from '../net.js';
-import { openCamera, listDevices, describeMediaError, trackInfo, stopStream, keepScreenOn, videoConstraints, audioConstraints, unlockAudio, beep } from '../media.js';
+import { openCamera, openVideo, cameraCaps, listDevices, describeMediaError, trackInfo, stopStream, keepScreenOn, audioConstraints, unlockAudio, beep } from '../media.js';
 import { loadSettings, saveSettings, sanitizeSettings, needsNewCapture, recorderOptions, mbPerMinute } from '../settings.js';
 import { Recorder, takeFileBase } from '../recorder.js';
 import { storedSummary, markInterrupted, askPersist } from '../store.js';
@@ -285,7 +285,11 @@ function showCall(ctx, remote) {
     if (memory?.length) memoryChunks.set(take.id, memory);
     await refreshStorageInfo();
     sendStatus();
-    net.send({ t: 'rec', role, s: 'saved', id: take.ref || take.id, bytes: take.bytes, dur: take.stoppedAt - take.startedAt, name: `${take.name}.${take.ext}` });
+    net.send({
+      t: 'rec', role, s: 'saved', id: take.ref || take.id, bytes: take.bytes, dur: take.stoppedAt - take.startedAt, name: `${take.name}.${take.ext}`,
+      // 這一鏡實際錄出的規格，導演的場記上看得到（掉格的話馬上知道）
+      spec: { w: take.width, h: take.height, fps: take.fps, mbps: take.mbps, frames: take.frames, dropped: take.dropped, filled: take.filled },
+    });
     if (takesPanel.isOpen) takesPanel.refresh();
     // 電腦（房間的 Mac）停錄後自動下載；手機要到「素材」手動存，避免跳出分享選單打斷表演
     if (!isPhone()) {
@@ -450,6 +454,7 @@ function showCall(ctx, remote) {
     net.send({
       t: 'status', role, name: ctx.me,
       w: info.width, h: info.height, fps: info.frameRate,
+      cap: cameraCaps(ctx.stream?.getVideoTracks()[0]), // 這顆相機最高能到多少
       mic: micOn,
       viewers: viewers.length,
       crew: viewers.filter((v) => v.named && String(v.label).startsWith('crew:')).length,
@@ -522,11 +527,16 @@ function showCall(ctx, remote) {
 
   // ── 換鏡頭（手機）──
   let facing = 'user';
+  let flipping = false;
   flipBtn.addEventListener('click', async () => {
-    if (recorder.state !== 'idle') { toast('錄影中不能換鏡頭', { tone: 'error' }); return; }
+    // 錄影中也可以換：錄影不停，換的那一下（通常不到一秒）會停在前一格
+    if (flipping) return;
+    flipping = true;
     facing = facing === 'user' ? 'environment' : 'user';
-    await swapVideo({ facingMode: facing });
+    const ok = await swapVideo({ facingMode: facing });
+    if (!ok) facing = facing === 'user' ? 'environment' : 'user'; // 換失敗：還是原本那顆
     self.classList.toggle('mirror', facing === 'user');
+    flipping = false;
     showControls();
   });
 
@@ -534,9 +544,8 @@ function showCall(ctx, remote) {
   async function swapVideo(opts) {
     const oldTrack = ctx.stream?.getVideoTracks()[0];
     try {
-      const fresh = await navigator.mediaDevices.getUserMedia({
-        video: videoConstraints({ videoDeviceId: ctx.devices?.videoDeviceId, facingMode: opts.facingMode, settings: ctx.settings }),
-      });
+      // 照順序放寬規格：先鎖格率，不行再放寬（見 media.js 的 videoAttempts）
+      const fresh = await openVideo({ videoDeviceId: ctx.devices?.videoDeviceId, facingMode: opts.facingMode, settings: ctx.settings });
       const newTrack = fresh.getVideoTracks()[0];
       watchTrack(newTrack);
       if (oldTrack) await net.replaceTrack(oldTrack, newTrack);

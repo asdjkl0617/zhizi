@@ -743,3 +743,6 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
   /* 按住時直接顯示完整外圈，不用動畫 */
   .director.holding .sophon::after { clip-path: inset(0 0 0 0); }
 }
+
+/* 錄影設定面板：相機沒照設定給時的提醒 */
+.cfg-warn { color: var(--warn); font-weight: 500; }

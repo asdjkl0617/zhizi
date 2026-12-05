@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.5.1', // 斷線後補送停錄、導演重新整理接回這一鏡、一直自動重連
+  version: '0.6.0', // 主鏡頭模式：最高規格、格率不換算、錄影中換鏡頭、回報實際規格
 };
 
 // VDO.Ninja 連線設定
@@ -33,10 +33,10 @@ export const CAPTURE = {
 // 錄影規格（Phase 2 先固定；Phase 3 會改成導演在設定面板推送）
 export const RECORD = {
   fps: 24,                 // 時間軸 24 格
-  videoBitsPerSecond: 8_000_000,
+  videoBitsPerSecond: 60_000_000, // 主鏡頭：位元率越高越好（實際值由錄影設定決定）
   audioBitsPerSecond: 192_000,
   sliceMs: 10_000,         // 每 10 秒寫一段進儲存空間，長鏡頭也不會吃光記憶體
-  maxLongEdge: 1920,       // 畫布最長邊上限
+  maxLongEdge: 8192,       // 畫布最長邊上限：照相機實際大小，不縮小
   // 依序嘗試的檔案格式：iPhone Safari 只支援 mp4，Chrome 兩種都可能
   mimeTypes: [
     'video/mp4;codecs=avc1.640028,mp4a.40.2',

@@ -11,16 +11,8 @@ export async function openCamera({ videoDeviceId, audioDeviceId, facingMode = 'u
     throw Object.assign(new Error('insecure'), { name: 'InsecureContext' });
   }
   const audio = audioConstraints(audioDeviceId, settings);
-  const size = settings ? (settings.res === 720 ? { width: 1280, height: 720 } : { width: 1920, height: 1080 }) : { width: CAPTURE.width, height: CAPTURE.height };
-  const fps = settings ? Math.min(30, Math.round(settings.fps)) : CAPTURE.frameRate;
-  const videoBase = videoDeviceId ? { deviceId: { exact: videoDeviceId } } : { facingMode };
-  const attempts = [
-    { ...videoBase, width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: fps, max: 30 } },
-    { ...videoBase, width: { ideal: size.width }, height: { ideal: size.height } },
-    videoBase,
-  ];
   let lastError = null;
-  for (const video of attempts) {
+  for (const video of videoAttempts({ videoDeviceId, facingMode, settings })) {
     try {
       return await navigator.mediaDevices.getUserMedia({ video, audio });
     } catch (err) {
@@ -32,24 +24,69 @@ export async function openCamera({ videoDeviceId, audioDeviceId, facingMode = 'u
   throw lastError;
 }
 
+/** 只重開相機（換鏡頭、換設定、從背景回來）；一樣照順序放寬規格 */
+export async function openVideo({ videoDeviceId, facingMode = null, settings = null } = {}) {
+  let lastError = null;
+  for (const video of videoAttempts({ videoDeviceId, facingMode, settings })) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({ video });
+    } catch (err) {
+      lastError = err;
+      if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(err.name)) break;
+    }
+  }
+  throw lastError;
+}
+
+/** 解析度設定 → 要求的寬高（一律用橫的寫法，直拿的手機瀏覽器會自己轉；iOS 26 前鏡頭也要這樣要求） */
+const RES_SIZE = {
+  max: { width: 3840, height: 2160 }, // 這台最高：要求 4K，瀏覽器給它做得到的最接近的
+  2160: { width: 3840, height: 2160 },
+  1440: { width: 2560, height: 1440 },
+  1080: { width: 1920, height: 1080 },
+  720: { width: 1280, height: 720 },
+};
+
+/**
+ * 開相機的嘗試順序：
+ * 1. 指定解析度、格率「鎖死」（exact）：相機直接給 24 格，夜裡光線不夠也不會自己降格
+ * 2. 格率改成「盡量」：少數相機不接受鎖死時
+ * 3. 只要解析度
+ * 4. 什麼都不要求
+ */
+export function videoAttempts({ videoDeviceId, facingMode = null, settings = null }) {
+  const base = facingMode || !videoDeviceId ? { facingMode: facingMode || 'user' } : { deviceId: { exact: videoDeviceId } };
+  const size = RES_SIZE[settings?.res] || (settings ? RES_SIZE[1080] : { width: CAPTURE.width, height: CAPTURE.height });
+  const fps = settings ? Number(settings.fps) : CAPTURE.frameRate;
+  const dims = { width: { ideal: size.width }, height: { ideal: size.height } };
+  return [
+    { ...base, ...dims, frameRate: { exact: fps } },
+    { ...base, ...dims, frameRate: { ideal: fps } },
+    { ...base, ...dims },
+    base,
+  ];
+}
+
+/** 相機能做到的最高規格（給導演看；瀏覽器不支援就回傳 null） */
+export function cameraCaps(track) {
+  try {
+    const c = track?.getCapabilities?.();
+    if (!c) return null;
+    return { w: c.width?.max || 0, h: c.height?.max || 0, fps: c.frameRate?.max || 0 };
+  } catch {
+    return null;
+  }
+}
+
 /** 麥克風的處理設定（回音消除、降噪、自動增益） */
 export function audioConstraints(audioDeviceId, settings) {
   return {
     deviceId: audioDeviceId ? { exact: audioDeviceId } : undefined,
-    // 演員之間是真的在通話，回音消除預設要開，不然會回音
-    echoCancellation: settings ? settings.ec : true,
+    // 演員戴耳機，預設全關，收到最原始的聲音（沒戴耳機時要打開回音消除，不然會回音）
+    echoCancellation: settings ? settings.ec : false,
     noiseSuppression: settings ? settings.ns : false,
     autoGainControl: settings ? settings.agc : false,
   };
-}
-
-/** 相機的規格（給重新開相機用） */
-export function videoConstraints({ videoDeviceId, facingMode = null, settings }) {
-  const size = settings?.res === 720 ? { width: 1280, height: 720 } : { width: 1920, height: 1080 };
-  const fps = settings ? Math.min(30, Math.round(settings.fps)) : CAPTURE.frameRate;
-  // 指定了鏡頭方向就用方向（手機換前後鏡頭）；否則用演員選的那顆相機
-  const base = facingMode || !videoDeviceId ? { facingMode: facingMode || 'user' } : { deviceId: { exact: videoDeviceId } };
-  return { ...base, width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: fps, max: 30 } };
 }
 
 // ── 同步標記用的聲音 ──

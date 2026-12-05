@@ -44,6 +44,16 @@ export function createTakeLog(room) {
       write(list);
       changed();
     },
+    /** 記下某位演員這一鏡實際錄出的規格；找不到這一鏡回傳 false */
+    setSpec(id, role, text) {
+      const list = read();
+      const i = list.findIndex((e) => e.id === id);
+      if (i < 0) return false;
+      list[i].specs = { ...(list[i].specs || {}), [role]: cleanText(text, 80) };
+      write(list);
+      changed();
+      return true;
+    },
     /** 記下演員存好的檔名（同一鏡分段時會有好幾個） */
     addFile(id, role, name) {
       const list = read();
@@ -69,7 +79,7 @@ export function fmtMs(ms) {
 /** 產生 CSV（開頭加 BOM，Excel 才不會亂碼） */
 export function toCSV(entries, names) {
   const verdictText = Object.fromEntries(VERDICTS);
-  const header = ['場', '鏡', '開始時間', '長度', '判定', '打點', '備註', `${names.a} 檔案`, `${names.b} 檔案`, `${names.a} 錄影`, `${names.b} 錄影`];
+  const header = ['場', '鏡', '開始時間', '長度', '判定', '打點', '備註', `${names.a} 檔案`, `${names.b} 檔案`, `${names.a} 錄影`, `${names.b} 錄影`, `${names.a} 實際規格`, `${names.b} 實際規格`];
   const rows = entries.map((e) => {
     const start = new Date(e.start);
     const startText = `${start.getFullYear()}/${start.getMonth() + 1}/${start.getDate()} ${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}:${String(start.getSeconds()).padStart(2, '0')}`;
@@ -79,6 +89,7 @@ export function toCSV(entries, names) {
       verdictText[e.verdict] || '', (e.marks || []).map(fmtMs).join(' '), e.note || '',
       (e.files?.a || []).join(' '), (e.files?.b || []).join(' '),
       okText(e.result?.a), okText(e.result?.b),
+      e.specs?.a || '', e.specs?.b || '',
     ];
   });
   const esc = (v) => {
