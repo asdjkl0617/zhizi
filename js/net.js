@@ -16,6 +16,7 @@
 //   label       { streamID, label }            知道某個串流是誰了（來自對方的 hello）
 //   data        { data, uuid, streamID }       收到 P2P 資料
 //   viewers     { list: [{ uuid, label, named, since }] }  （發布者）目前有誰在看我
+//   conflict    { active }                     同一個串流 ID 被別的裝置或分頁佔著（active:false 代表接上了）
 //
 // 名字的傳遞：監看的人連上後，會透過加密的資料通道主動送 { t:'hello', label }。
 // 不靠 SDK 內建的標籤，因為那個機制不保證送達。
@@ -219,6 +220,10 @@ export class Net extends BaseNet {
     vdo.addEventListener('error', (e) => {
       if (this.debug) console.warn('[智子] SDK error', e.detail);
     });
+    vdo.addEventListener('alert', (e) => {
+      const msg = String(e.detail?.message || '');
+      if (msg.includes('Stream ID is already in use')) this.#onConflict();
+    });
   }
 
   #mapUuid(uuid, sid) {
@@ -273,11 +278,44 @@ export class Net extends BaseNet {
   /** 發布自己的畫面 */
   async publish(stream, { streamID, label, maxBitrate }) {
     this.publishedId = streamID;
-    await this.vdo.publish(stream, {
-      streamID,
-      label,
-      media: maxBitrate ? { video: { maxBitrate } } : undefined,
-    });
+    const opts = { streamID, label, media: maxBitrate ? { video: { maxBitrate } } : undefined };
+    this.lastPublish = { stream, opts };
+    await this.vdo.publish(stream, opts);
+  }
+
+  /**
+   * 同一個串流 ID 已經有人在用（同一條連結在另一台、另一個分頁開著，
+   * 或斷線重連時伺服器還沒發現舊連線斷了）：SDK 會直接放棄發布、不再嘗試。
+   * 這裡每幾秒重試一次，舊的那個消失就會接上；期間發 conflict 事件讓畫面提醒。
+   */
+  #onConflict() {
+    if (this.closed) return;
+    if (!this.conflict) { this.conflict = true; this.emit('conflict', { active: true }); }
+    clearTimeout(this.conflictTimer);
+    this.conflictTimer = setTimeout(() => this.#retryPublish(), 4000);
+  }
+
+  async #retryPublish() {
+    if (this.closed || !this.lastPublish || !this.vdo) return;
+    if (this.vdo.state?.publishing) { this.#clearConflict(); return; }
+    try {
+      await this.vdo.publish(this.lastPublish.stream, this.lastPublish.opts);
+    } catch (err) {
+      // 已經在發布：其實成功了。還沒連上伺服器：等一下再試
+      if (/Already publishing/i.test(err?.message || '')) { this.#clearConflict(); return; }
+      this.conflictTimer = setTimeout(() => this.#retryPublish(), 5000);
+      return;
+    }
+    // 4 秒內沒有再收到衝突，就算成功
+    this.conflictTimer = setTimeout(() => {
+      if (this.vdo?.state?.publishing) this.#clearConflict();
+      else this.#retryPublish();
+    }, 4000);
+  }
+
+  #clearConflict() {
+    clearTimeout(this.conflictTimer);
+    if (this.conflict) { this.conflict = false; this.emit('conflict', { active: false }); }
   }
 
   /** 換掉正在發布的影像或聲音軌（開關鏡頭、換相機用，不用重新連線） */
@@ -335,6 +373,7 @@ export class Net extends BaseNet {
   async close() {
     this.closed = true;
     clearInterval(this.helloTimer);
+    clearTimeout(this.conflictTimer);
     if (this.onOnline) window.removeEventListener('online', this.onOnline);
     for (const w of this.watched.values()) clearTimeout(w.timer);
     try { await this.vdo?.disconnect(); } catch { /* 已經斷了 */ }

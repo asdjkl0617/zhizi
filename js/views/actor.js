@@ -27,7 +27,8 @@ import { el, mount, toast, storage, initial, isPhone, cleanText, cleanNumber, ra
 
 export function renderActor(app, params, role) {
   document.body.dataset.theme = 'skytalk';
-  document.title = 'SkyTalk';
+  // 分頁標題也帶自己的名字：同一台開了兩個分頁時分得出來
+  document.title = `SkyTalk｜${role === ROLE.A ? params.nameA : params.nameB}`;
   const me = role === ROLE.A ? params.nameA : params.nameB;
   const partner = role === ROLE.A ? params.nameB : params.nameA;
   // 錄影設定：導演推送過的會存在這台裝置，重新整理後沿用
@@ -58,7 +59,7 @@ async function showGate(ctx) {
       el('span', { class: 'avatar' }, initial(ctx.partner)),
       el('strong', {}, ctx.partner),
     ),
-    el('div', { class: 'gate-frame' }, preview),
+    el('div', { class: 'gate-frame' }, preview, el('span', { class: 'self-name' }, ctx.me)),
     el('div', { class: 'gate-devices' }, camSelect, micSelect),
     errorBox,
     retry,
@@ -126,8 +127,10 @@ function showCall(ctx, remote) {
   const partnerRole = role === ROLE.A ? ROLE.B : ROLE.A;
   const partnerId = streamIdOf(params.room, partnerRole);
 
-  const self = el('video', { class: 'call-self mirror', autoplay: true, playsinline: true, 'aria-label': '你的畫面' });
+  const self = el('video', { class: 'call-self-video mirror', autoplay: true, playsinline: true, 'aria-label': '你的畫面' });
   self.muted = true;
+  // 自己的小畫面，角落標上自己的名字（演員和設定裝置的人一眼就知道這台是誰）
+  const selfBox = el('div', { class: 'call-self' }, self, el('span', { class: 'self-name' }, ctx.me));
   self.srcObject = ctx.stream;
   self.play().catch(() => {});
 
@@ -180,7 +183,7 @@ function showCall(ctx, remote) {
   });
 
   const root = el('div', { class: 'call', dataset: { partner: 'waiting', rec: 'off' } },
-    remote, waiting, strip, self, recMark, banner, soundTap, camLost, chat.root, controls, takesPanel.root, cue.root, flash);
+    remote, waiting, strip, selfBox, recMark, banner, soundTap, camLost, chat.root, controls, takesPanel.root, cue.root, flash);
   mount(ctx.app, root);
 
   const roster = createRoster({ net, room: params.room, container: strip });
@@ -392,7 +395,7 @@ function showCall(ctx, remote) {
   let viewers = [];
   net.addEventListener('status', (e) => {
     const s = e.detail.state;
-    if (s === 'online') { banner.hidden = true; return; }
+    if (s === 'online') { if (!duplicate) banner.hidden = true; return; }
     banner.textContent = s === 'offline' ? '網路斷了，請確認訊號' : '連線不穩，正在重新連線';
     banner.hidden = s === 'connecting';
   });
@@ -410,6 +413,17 @@ function showCall(ctx, remote) {
     if (e.detail.streamID === partnerId) root.dataset.partner = e.detail.state;
   });
   net.addEventListener('viewers', (e) => { viewers = e.detail.list; sendStatus(); });
+  let duplicate = false;
+  net.addEventListener('conflict', (e) => {
+    duplicate = e.detail.active;
+    if (duplicate) {
+      banner.textContent = '這條連結在另一台裝置或分頁也開著，請把另一個關掉';
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+    sendStatus();
+  });
 
   const seenNonces = new Set();
   let cutStopTimer = null;
@@ -513,6 +527,7 @@ function showCall(ctx, remote) {
       },
       cfg: ctx.settings,
       pend: !!pendingSettings,
+      dup: duplicate, // 同一條連結在兩台開著
     });
   }
   const statusTimer = setInterval(sendStatus, STATUS_INTERVAL_MS);

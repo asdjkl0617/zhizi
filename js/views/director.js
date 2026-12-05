@@ -258,7 +258,7 @@ export function renderDirector(app, params) {
       const safe = sanitizeStatus(d);
       viewersOf[role] = safe.crew;
       whoOf[role] = safe.who;
-      if (safe.rec) actorRec[role] = { ...safe.rec, at: Date.now() };
+      if (safe.rec) actorRec[role] = { ...safe.rec, at: Date.now(), dup: safe.dup };
       stopOrphan(role, safe.rec);
       monOf[role].setInfo(describeStatus({ ...safe, used: safe.rec?.used }));
       // 錄影設定：比例框線、設定面板的狀態
@@ -480,6 +480,7 @@ export function renderDirector(app, params) {
       const alerts = [];
       if (r?.err) alerts.push(r.err);
       if (r?.bg) alerts.push('畫面切到背景了');
+      if (r?.dup) alerts.push('這位演員的連結在兩台裝置或分頁開著，請關掉多的那個');
       mon.setAlert(alerts.join('。'));
     }
     if (roll) {
@@ -680,6 +681,7 @@ function sanitizeStatus(d) {
     cfg: d.cfg && typeof d.cfg === 'object' ? sanitizeSettings(d.cfg) : null,
     cap: d.cap && typeof d.cap === 'object' ? { w: cleanNumber(d.cap.w, 0, 16384), h: cleanNumber(d.cap.h, 0, 16384), fps: cleanNumber(d.cap.fps, 0, 480) } : null,
     pend: d.pend === true,
+    dup: d.dup === true,
   };
 }
 
