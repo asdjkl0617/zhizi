@@ -186,6 +186,23 @@ function showCall(ctx, remote) {
     remote, waiting, strip, selfBox, recMark, banner, soundTap, camLost, chat.root, controls, takesPanel.root, cue.root, flash);
   mount(ctx.app, root);
 
+  // ── 手機鍵盤跳出來時：通話畫面貼齊「鍵盤上方看得到的範圍」 ──
+  // iPhone 的 Safari 打字時會把整頁往上捲，原本固定在全螢幕的通話畫面跟著被推上去，
+  // 自己的小畫面跑到螢幕外面。這裡改成跟著可見範圍走：上緣對齊、高度剛好到鍵盤上方。
+  const vv = window.visualViewport;
+  const fitViewport = () => {
+    if (!vv || Math.abs((vv.scale || 1) - 1) > 0.01) return; // 使用者放大畫面時不動
+    if (!(vv.height > 120)) return; // 數值不合理（例如頁面還沒排好）就不動，維持全螢幕
+    root.style.top = `${Math.round(vv.offsetTop)}px`;
+    root.style.bottom = 'auto';
+    root.style.height = `${Math.round(vv.height)}px`;
+    root.style.setProperty('--call-h', `${Math.round(vv.height)}px`);
+  };
+  vv?.addEventListener('resize', fitViewport);
+  vv?.addEventListener('scroll', fitViewport);
+  ctx.cleanup.push(() => { vv?.removeEventListener('resize', fitViewport); vv?.removeEventListener('scroll', fitViewport); });
+  fitViewport();
+
   const roster = createRoster({ net, room: params.room, container: strip });
   roster.setAudio(true); // 演員平常聽得到導演和組員
 

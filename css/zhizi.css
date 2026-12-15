@@ -525,15 +525,16 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 
 /* 演員的聊天室：透明浮在通話畫面上，打字時還看得到對方 */
 .float-chat {
-  position: absolute; left: 0; right: 0; bottom: var(--kb, 0px); z-index: 8;
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 8;
   display: flex; flex-direction: column; gap: 8px;
   padding: 0 12px calc(16px + var(--safe-bottom));
   pointer-events: none; transition: bottom 0.15s;
 }
-.call.show-controls .float-chat { bottom: calc(var(--kb, 0px) + 104px); }
+.call.show-controls .float-chat { bottom: 104px; }
 .float-feed {
   list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px;
-  max-height: 40vh; overflow-y: auto; overscroll-behavior: contain;
+  /* 最多佔通話畫面三成：打字時鍵盤佔掉一半，訊息不能再把兩個人的臉蓋掉 */
+  max-height: calc(var(--call-h, 100vh) * 0.3); overflow-y: auto; overscroll-behavior: contain;
 }
 .float-chat.open .float-feed { pointer-events: auto; }
 .float-feed .msg { max-width: 78%; }

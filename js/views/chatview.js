@@ -27,7 +27,7 @@ function bubble(msg, { mine, showName, names, nameInside = false }) {
 /**
  * 演員的聊天室：透明地浮在通話畫面上，打字時還是看得到對方的臉。
  * - 收合時：新訊息從畫面下方浮出，6 秒後淡出
- * - 展開時：顯示最近的訊息和輸入列；輸入列會跟著手機鍵盤往上移
+ * - 展開時：顯示最近的訊息和輸入列；訊息區最多佔畫面三成，打字時還看得到雙方的臉
  * @param {ChatBook} book
  * @param {{ partner: string, names: {a: string, b: string}, onOpenChange?: Function }} o
  */
@@ -82,16 +82,7 @@ export function createActorChat(book, { partner, names, onOpenChange }) {
   send.addEventListener('click', submit);
   close.addEventListener('click', () => api.close());
 
-  // 手機鍵盤跳出來時，把整塊往上推到鍵盤上方
-  const vv = window.visualViewport;
-  const onViewport = () => {
-    if (!vv) return;
-    const covered = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-    root.style.setProperty('--kb', `${Math.round(covered)}px`);
-  };
-  vv?.addEventListener('resize', onViewport);
-  vv?.addEventListener('scroll', onViewport);
-
+  // 手機鍵盤：整個通話畫面會由 actor.js 貼齊「鍵盤上方看得到的範圍」，聊天室固定在那個範圍的底部，這裡不用再推
   book.addEventListener('message', (e) => {
     feed.append(item(e.detail.msg, e.detail.mine, true));
     if (open) scrollEnd();
@@ -115,10 +106,7 @@ export function createActorChat(book, { partner, names, onOpenChange }) {
       feed.replaceChildren();
       onOpenChange?.(false);
     },
-    destroy() {
-      vv?.removeEventListener('resize', onViewport);
-      vv?.removeEventListener('scroll', onViewport);
-    },
+    destroy() {},
   };
   return api;
 }
