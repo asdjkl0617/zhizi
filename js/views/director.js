@@ -277,14 +277,16 @@ export function renderDirector(app, params) {
       if (s === 'recording') actorRec[role] = { ...prev, s: 'recording', id, el: 0, err: '', at: Date.now() };
       else if (s === 'stopped' || s === 'saved') actorRec[role] = { ...prev, s: 'idle', at: Date.now(), lastSaved: s === 'saved' ? { id, bytes: cleanNumber(d.bytes, 0, 1e12) } : prev.lastSaved };
       // 記下這一鏡的檔名（場記用）
-      if (s === 'saved' && id && d.spec && typeof d.spec === 'object') {
+      // part：換鏡頭或分段時存好的一段（演員還在錄），只記檔名和規格，不改錄影狀態
+      const filed = s === 'saved' || s === 'part';
+      if (filed && id && d.spec && typeof d.spec === 'object') {
         const spec = specText(d.spec);
         if (!takeLog.setSpec(id, role, spec)) {
           pendingSpecs[id] = pendingSpecs[id] || {};
           pendingSpecs[id][role] = spec;
         }
       }
-      if (s === 'saved' && id && typeof d.name === 'string') {
+      if (filed && id && typeof d.name === 'string') {
         if (takeLog.addFile(id, role, d.name)) {
           // 斷線時停錄指令沒送到、連回來才停的：場記上的「沒有回應」改回有錄
           const entry = takeLog.list().find((x) => x.id === id);
@@ -653,6 +655,8 @@ function specText(spec) {
   if (w && h) parts.push(`${w}×${h}`);
   if (fps) parts.push(`${Math.round(fps * 1000) / 1000} 格`);
   if (mbps) parts.push(`平均 ${mbps} Mbps`);
+  const cam = cleanText(spec.cam, 40);
+  if (cam) parts.push(cam); // 哪一顆鏡頭（查 Mac 錄成直的這類問題用）
   // 掉超過 1%（或 2 格以上）才提，偶爾一格是計時誤差
   if (dropped > Math.max(2, frames * 0.01)) parts.push(`掉了約 ${dropped} 格`);
   if (filled) parts.push(`補了 ${filled} 格`);

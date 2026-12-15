@@ -83,8 +83,10 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
     const dur = take.stoppedAt ? take.stoppedAt - take.startedAt : 0;
     const statusText = take.status === 'recording' ? '錄影中' : take.status === 'interrupted' ? '中斷（已存的部分可以存檔）' : '';
     // 手機兩種存法：分享選單（存到相簿）和下載到「檔案」App。很大的檔案分享選單可能失敗，就改用下載
-    const save = el('button', { type: 'button', class: 'btn small star' }, isPhone() ? '存到相簿' : '下載');
-    const download = isPhone() ? el('button', { type: 'button', class: 'btn small' }, '存到檔案') : null;
+    // 聲音檔進不了相簿：手機只給「存到檔案」
+    const audio = take.kind === 'audio';
+    const save = el('button', { type: 'button', class: 'btn small star' }, isPhone() ? (audio ? '存到檔案' : '存到相簿') : '下載');
+    const download = isPhone() && !audio ? el('button', { type: 'button', class: 'btn small' }, '存到檔案') : null;
     const del = el('button', { type: 'button', class: 'btn small ghost' }, '刪除');
     save.disabled = take.status === 'recording';
     if (download) download.disabled = take.status === 'recording';
@@ -101,7 +103,7 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
         button.textContent = label;
       }
     };
-    save.addEventListener('click', () => runSave(save, isPhone() ? '存到相簿' : '下載', isPhone()));
+    save.addEventListener('click', () => runSave(save, isPhone() ? (audio ? '存到檔案' : '存到相簿') : '下載', isPhone() && !audio));
     download?.addEventListener('click', () => runSave(download, '存到檔案', false));
     // 刪除要按兩次
     let armed = false;
@@ -127,6 +129,7 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
       el('div', { class: 'take-meta' },
         el('strong', {}, take.name),
         el('span', {}, [formatElapsed(dur), formatBytes(take.bytes), statusText].filter(Boolean).join('，')),
+        audio ? el('span', {}, '整鏡沒斷的聲音，換鏡頭的檔案用它對齊') : null,
         take.width && take.height ? el('span', {}, [
           `${take.width}×${take.height}`,
           take.fps ? `${take.fps} 格` : '',

@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.6.2', // AirDrop 分享連結
+  version: '0.7.0', // 直接錄相機、換鏡頭分段加整鏡聲音檔、打字不推走畫面
 };
 
 // VDO.Ninja 連線設定

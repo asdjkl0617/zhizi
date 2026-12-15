@@ -262,6 +262,7 @@ function showCall(ctx, remote) {
   let currentMeta = null; // 目前這一鏡（分段時沿用）
   let pendingSettings = null; // 錄影中收到、等停錄才套用的設定
   let splitting = false; // 正在分段（這一段停、下一段開）
+  let resumePending = false; // 相機被系統收走，這一鏡等回到智子後再接著錄
   let swapping = 0; // 正在換相機的次數（排隊中）
 
   /** 套用導演推送的錄影設定（需要時重開相機或麥克風，通話不中斷） */
@@ -286,21 +287,24 @@ function showCall(ctx, remote) {
 
   recorder.addEventListener('state', (e) => {
     // 分段中（這一段停、下一段馬上開）還算在錄：紅框不閃、不恢復看其他人、不套用新設定
-    const on = e.detail.state === 'recording' || e.detail.state === 'stopping' || splitting;
+    const on = e.detail.state === 'recording' || e.detail.state === 'stopping' || splitting || resumePending;
     root.dataset.rec = on ? 'on' : 'off';
     recBtn.setAttribute('aria-pressed', String(on));
     setFocus(on);
     sendStatus();
     // 錄影中收到的設定，整鏡停錄後才套用
-    if (e.detail.state === 'idle' && !splitting && pendingSettings) {
-      const next = pendingSettings;
-      pendingSettings = null;
-      applySettings(next);
-    }
+    if (e.detail.state === 'idle' && !splitting && !resumePending) applyPending();
   });
+  function applyPending() {
+    if (!pendingSettings) return;
+    const next = pendingSettings;
+    pendingSettings = null;
+    applySettings(next);
+  }
   // 錄影器自己停了（編碼器出錯之類）：這一段先存起來，馬上接下一段，同一鏡檔名加 _2
   let unexpectedTimes = [];
   recorder.addEventListener('unexpected', () => {
+    if (swapping) return; // 換鏡頭途中舊相機被系統收走，錄影器停下是正常的，換好後會自己接下一段
     // 30 秒內自己停超過 3 次：這台撐不住，不要一直重來，交給導演判斷（多半要把解析度或位元率調低）
     unexpectedTimes = [...unexpectedTimes.filter((t) => Date.now() - t < 30_000), Date.now()];
     if (unexpectedTimes.length > 3) {
@@ -320,15 +324,17 @@ function showCall(ctx, remote) {
     sendStatus();
   });
   recorder.addEventListener('saved', async (e) => {
-    const { take, memory } = e.detail;
+    const { take, memory, final, kind } = e.detail;
     if (memory?.length) memoryChunks.set(take.id, memory);
+    // 整鏡真的停了才算 saved；換鏡頭、分段、等著接下一段時存好的是 part（導演那邊不會以為停錄了）
+    const ended = final && !splitting && !resumePending && !currentMeta;
+    net.send({
+      t: 'rec', role, s: ended ? 'saved' : 'part', id: take.ref || take.id, bytes: take.bytes, dur: take.stoppedAt - take.startedAt, name: `${take.name}.${take.ext}`,
+      // 這一段實際錄出的規格，導演的場記上看得到；聲音檔沒有影像規格
+      spec: kind === 'audio' ? null : { w: take.width, h: take.height, fps: take.fps, mbps: take.mbps, frames: take.frames, dropped: take.dropped, filled: take.filled, cam: take.camera, mode: take.mode },
+    });
     await refreshStorageInfo();
     sendStatus();
-    net.send({
-      t: 'rec', role, s: 'saved', id: take.ref || take.id, bytes: take.bytes, dur: take.stoppedAt - take.startedAt, name: `${take.name}.${take.ext}`,
-      // 這一鏡實際錄出的規格，導演的場記上看得到（掉格的話馬上知道）
-      spec: { w: take.width, h: take.height, fps: take.fps, mbps: take.mbps, frames: take.frames, dropped: take.dropped, filled: take.filled },
-    });
     if (takesPanel.isOpen) takesPanel.refresh();
     // 電腦（房間的 Mac）停錄後自動下載；手機要到「素材」手動存，避免跳出分享選單打斷表演
     if (!isPhone()) {
@@ -357,7 +363,8 @@ function showCall(ctx, remote) {
     if (recorder.state === 'recording') await recorder.stop();
     if (recorder.state !== 'idle') return;
     recError = '';
-    currentMeta = { ...meta, part: 1, startedAt: Date.now() };
+    resumePending = false;
+    currentMeta = { ...meta, part: 1, startedAt: Date.now(), base: takeFileBase({ scene: meta.scene, takeNo: meta.takeNo, name: ctx.me }) };
     try {
       await recorder.start(ctx.stream, {
         id: meta.id,
@@ -367,6 +374,7 @@ function showCall(ctx, remote) {
         takeNo: meta.takeNo,
         role,
         name: takeFileBase({ scene: meta.scene, takeNo: meta.takeNo, name: ctx.me }),
+        baseName: takeFileBase({ scene: meta.scene, takeNo: meta.takeNo, name: ctx.me }),
       }, recorderOptions(ctx.settings));
     } catch (err) {
       recError = `沒辦法開始錄影：${err.message}`;
@@ -383,8 +391,21 @@ function showCall(ctx, remote) {
   }
   async function doSplit() {
     const meta = currentMeta;
-    meta.part += 1;
+    // 錄影器裡換鏡頭時也會往下編段數，接著它的段數編
+    meta.part = Math.max(meta.part, recorder.session?.partNo || 0);
     await recorder.stop();
+    // 相機被系統收走了（例如切到別的 App）：這一段先存好，等回到智子、相機重開後再接下一段
+    if (ctx.stream?.getVideoTracks()[0]?.readyState !== 'live') {
+      resumePending = true;
+      sendStatus();
+      return;
+    }
+    await startNextPart(meta);
+  }
+
+  /** 同一鏡接下一段（檔名加 _2、_3） */
+  async function startNextPart(meta) {
+    meta.part += 1;
     try {
       await recorder.start(ctx.stream, {
         id: `${meta.id}p${meta.part}`,
@@ -393,8 +414,10 @@ function showCall(ctx, remote) {
         scene: meta.scene,
         takeNo: meta.takeNo,
         role,
-        name: `${takeFileBase({ scene: meta.scene, takeNo: meta.takeNo, name: ctx.me })}_${meta.part}`,
+        name: `${meta.base}_${meta.part}`,
+        baseName: meta.base,
       }, recorderOptions(ctx.settings));
+      resumePending = false;
     } catch (err) {
       recError = `分段後沒辦法繼續錄影：${err.message}`;
       sendStatus();
@@ -402,9 +425,21 @@ function showCall(ctx, remote) {
   }
 
   async function stopRecording(id) {
-    if (recorder.state !== 'recording') return;
+    // 相機被收走、正在等回到智子再接著錄的這一鏡：直接結束，不再接
+    if (recorder.state !== 'recording') {
+      if (resumePending && currentMeta && (!id || currentMeta.id === id)) {
+        resumePending = false;
+        currentMeta = null;
+        root.dataset.rec = 'off';
+        setFocus(false);
+        sendStatus();
+        applyPending();
+      }
+      return;
+    }
     if (id && recorder.take?.ref !== id) return; // 不是這一鏡，不要亂停
     currentMeta = null;
+    resumePending = false;
     await recorder.stop();
   }
 
@@ -494,7 +529,7 @@ function showCall(ctx, remote) {
         break;
       case 'settings.set': {
         const next = sanitizeSettings(d.s);
-        if (recorder.state !== 'idle') {
+        if (recorder.state !== 'idle' || splitting || resumePending) {
           pendingSettings = next;
           sendStatus();
         } else {
@@ -535,7 +570,8 @@ function showCall(ctx, remote) {
         el: recorder.take ? Date.now() - (currentMeta?.startedAt || recorder.take.startedAt) : 0,
         n: takeCount,
         used: storedMB,
-        err: cleanText(recError, 80),
+        // 相機被系統收走、還沒接著錄：讓導演知道這一台目前沒在錄
+        err: cleanText(resumePending && !recError ? '相機被系統收走，回到智子會接著錄' : recError, 80),
         bg: document.visibilityState !== 'visible',
         part: recorder.take?.part || 1,
         // 這一鏡實際錄出來的尺寸
@@ -690,6 +726,11 @@ function showCall(ctx, remote) {
       if (dead(v)) fixed = (await swapVideo({ facingMode: isPhone() ? facing : null })) || fixed;
       if (dead(a) || (recorder.state === 'recording' && !recorder.audioAlive)) fixed = (await swapAudio()) || fixed;
       if (fixed) toast('相機和麥克風已重新開啟');
+      // 切出去時這一鏡被迫先存好：相機回來了就接著錄下一段
+      if (resumePending && currentMeta && recorder.state === 'idle' && ctx.stream?.getVideoTracks()[0]?.readyState === 'live') {
+        await startNextPart(currentMeta);
+        if (recorder.state === 'recording') toast('已接著錄這一鏡的下一段');
+      }
       sendStatus();
     } finally {
       recovering = false;
