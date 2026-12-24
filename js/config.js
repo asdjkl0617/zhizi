@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.9.0', // 停電倒數、組員和導演的螢幕不會自動關
+  version: '0.9.1', // 有一台沒開始錄就不倒數
 };
 
 // VDO.Ninja 連線設定

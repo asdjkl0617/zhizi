@@ -442,8 +442,10 @@ export function renderDirector(app, params) {
     sophon.setAttribute('aria-label', '按住半秒喊 CUT');
     sceneInput.disabled = true;
     takeInput.disabled = true;
-    sendUntil('rec.start', { take }, (role) => actorRec[role]?.s === 'recording' && actorRec[role]?.id === take.id, () => {
+    sendUntil('rec.start', { take }, (role) => actorRec[role]?.s === 'recording' && actorRec[role]?.id === take.id, (failed) => {
       if (!roll) return;
+      // 有一台沒開始錄：不倒數，把已經在錄的那台停掉，處理好再重按一次
+      if (failed.length) { abortRoll(failed); return; }
       if (roll.phase === 'starting') roll.phase = 'rolling';
       // 兩台都確認在錄了：先送同步標記（閃白加嗶聲），再無聲倒數 3、2、1、ACTION
       if (dset.autoSync) setTimeout(() => { if (roll && roll.phase === 'rolling') sendSync({ quiet: true }); }, 600);
@@ -452,19 +454,31 @@ export function renderDirector(app, params) {
     refreshRecUi();
   }
 
+  /** 開錄失敗：跳警告、不倒數、停掉有在錄的那台；場記記成 NG，寫明是誰沒錄到 */
+  function abortRoll(failed) {
+    const who = failed.map((r) => nameOf[r]).join('、');
+    roll.aborted = `${who}沒有開始錄影，沒有倒數`;
+    root.classList.remove('cutting');
+    toast(`${who}沒有開始錄影，所以沒有倒數。請檢查那台裝置，好了再按一次智子。`, { tone: 'error', ms: 12_000 });
+    stopRoll();
+  }
+
   function stopRoll() {
     if (!roll || roll.phase === 'stopping') return;
     roll.phase = 'stopping';
     roll.stoppedAt = Date.now();
     const id = roll.id;
+    const aborted = roll.aborted || '';
+    const notStarted = aborted ? { ...roll.failed } : {};
     rememberStopped(id);
-    sendUntil('rec.stop', { id }, (role) => actorRec[role]?.s === 'idle' || (actorRec[role]?.id && actorRec[role].id !== id), (failed) => {
+    sendUntil('rec.stop', { id }, (role) => (notStarted[role] && actorRec[role]?.s !== 'recording') || actorRec[role]?.s === 'idle' || (actorRec[role]?.id && actorRec[role].id !== id), (failed) => {
       // 記錄這一鏡
       takeLog.upsert({
         id, scene: roll.scene, takeNo: roll.takeNo, start: roll.startedAt, stop: roll.stoppedAt,
         result: Object.fromEntries(roles.map((r) => [r, roll.failed[r] ? 'failed' : 'ok'])),
         marks: roll.marks,
         ...(roll.blackout && roll.blackout < roll.stoppedAt - roll.startedAt ? { note: `停電 ${formatElapsed(roll.blackout)}` } : {}),
+        ...(aborted ? { verdict: 'ng', note: aborted } : {}),
         files: pendingFiles[id] || { a: [], b: [] },
         specs: pendingSpecs[id] || {},
       });
@@ -472,7 +486,7 @@ export function renderDirector(app, params) {
       delete pendingSpecs[id];
       storage.set(rollKey, null); // 這一鏡結束了，不用再接回
       markTool.hidden = true;
-      showVerdict(id);
+      if (!aborted) showVerdict(id);
       if (failed.length) toast(`${failed.map((r) => nameOf[r]).join('、')} 沒有回應停錄指令，可能還在錄，請到現場確認。`, { tone: 'error', ms: 8000 });
       // 下一鏡
       takeInput.value = String((cleanNumber(takeInput.value, 1, 999) || 1) + 1);
@@ -510,9 +524,6 @@ export function renderDirector(app, params) {
         checkNow = () => {};
         const failed = [...pending];
         if (roll) for (const role of failed) roll.failed[role] = true;
-        if (failed.length && c === 'rec.start') {
-          toast(`${failed.map((r) => nameOf[r]).join('、')} 沒有開始錄影！請檢查那台裝置。`, { tone: 'error', ms: 8000 });
-        }
         done?.(failed);
         refreshRecUi();
       }
