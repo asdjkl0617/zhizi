@@ -806,3 +806,21 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 }
 /* 沒開鏡頭時是名字頭像，不要左右相反 */
 .tile.self.cam-off video { transform: none; }
+
+/* 停電倒數：底色壓得很暗，組員的手機才不會在關燈後把現場照亮 */
+.cue-overlay[data-kind^='blackout'] { background: rgba(6, 9, 14, 0.94); }
+.cue-overlay[data-kind^='blackout'] .cue-word { color: var(--warn); text-shadow: none; }
+.cue-overlay[data-kind='blackout-ready'] .cue-word { font-family: var(--font); font-size: min(18vw, 20vh); letter-spacing: 0.06em; }
+.cue-overlay[data-kind='blackout-off'] .cue-word { font-family: var(--font); font-size: min(32vw, 34vh); letter-spacing: 0.06em; }
+
+/* 停電按鈕：按住時跟智子一樣，外圈慢慢填滿 */
+.power-tool { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.power-tool::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 3px solid var(--warn); clip-path: inset(100% 0 0 0); pointer-events: none; }
+.power-tool.holding::after { animation: hold-fill 0.5s linear forwards; }
+/* 手機錄影中多了打點按鈕，位置不夠：先收起鏡頭按鈕 */
+@media (max-width: 600px) { .director.rolling .cam-tool { display: none; } }
+@media (prefers-reduced-motion: reduce) { .power-tool.holding::after { clip-path: inset(0 0 0 0); } }
+/* 導演要一直看得到演員：停電倒數縮成上方的小標，不蓋住監看畫面 */
+.director .cue-overlay[data-kind^='blackout'] { background: none; place-items: start center; padding-top: calc(74px + var(--safe-top)); }
+.director .cue-overlay[data-kind^='blackout'] .cue-word { font-size: 34px; line-height: 1.2; min-width: 88px; padding: 8px 22px; border-radius: 10px; background: var(--warn); color: #2A1C04; text-align: center; }
+@media (max-width: 900px) { .director .cue-overlay[data-kind^='blackout'] { padding-top: calc(112px + var(--safe-top)); } }

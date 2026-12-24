@@ -104,6 +104,30 @@ export function cleanNetReport(d) {
   return { l: Math.round(l), r: cleanNumber(d.r, 0, 60_000), p: cleanNumber(d.p, 0, 100) };
 }
 
+/**
+ * 估計「這個指令比平常晚到多少」。
+ * 兩台裝置的時鐘不會完全一樣，所以不直接比時間：先記住平常訊息的「收到時間減送出時間」，
+ * 取最近一分鐘最小的那個當基準，指令超出基準的部分就是網路塞車多花的時間。
+ */
+export function createLateness() {
+  const seen = []; // [收到的時間, 差距]
+  return {
+    note(at) {
+      const t = Number(at);
+      if (!Number.isFinite(t)) return;
+      const now = Date.now();
+      seen.push([now, now - t]);
+      while (seen.length && now - seen[0][0] > 60_000) seen.shift();
+    },
+    /** 晚到幾毫秒；資料不夠時當作沒有晚到 */
+    of(at) {
+      if (seen.length < 3 || !Number.isFinite(Number(at))) return 0;
+      const late = Date.now() - Number(at) - Math.min(...seen.map((x) => x[1]));
+      return late > 0 && late < 10_000 ? late : 0;
+    },
+  };
+}
+
 /** 定時量、定時廣播；回傳停止的函式。onSample 給自己看（導演也想知道自己的網路） */
 export function startNetReport(net, { heavy = false, onSample } = {}) {
   const probe = createNetProbe(net, { heavy });
@@ -114,7 +138,7 @@ export function startNetReport(net, { heavy = false, onSample } = {}) {
     try {
       const s = await probe.sample();
       onSample?.(s);
-      if (s) net.send({ t: 'net', ...s });
+      if (s) net.send({ t: 'net', ...s, at: Date.now() });
     } catch { /* 量不到就等下一次，不能影響錄影和通話 */ } finally { busy = false; }
   };
   const timer = setInterval(tick, NET_INTERVAL_MS);

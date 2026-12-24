@@ -19,7 +19,8 @@ import { createChatViewer } from './chatview.js';
 import { sanitizeSettings, ratioOf, loadDirectorSettings, saveDirectorSettings } from '../settings.js';
 import { createTakeLog, VERDICTS } from '../takelog.js';
 import { createSettingsPanel, createLogPanel } from './panels.js';
-import { createCueOverlay, COUNTDOWN_TOTAL_MS } from './cue.js';
+import { createCueOverlay, COUNTDOWN_TOTAL_MS, BLACKOUT_AT_MS } from './cue.js';
+import { keepScreenOn } from '../media.js';
 import { createOnlinePanel } from './online.js';
 import { startNetReport } from '../netstat.js';
 
@@ -79,6 +80,9 @@ export function renderDirector(app, params) {
   // 打點（錄影中才出現）、同步標記
   const markTool = el('button', { type: 'button', class: 'tool neutral mark-tool', 'aria-label': '打點', hidden: true }, iconFlag());
   const syncTool = el('button', { type: 'button', class: 'tool neutral', 'aria-label': '同步標記（閃白加嗶聲）' }, iconBolt());
+  // 停電：按住半秒，所有組員同時倒數關燈（沒在錄也能按，排練用）
+  const powerTool = el('button', { type: 'button', class: 'tool neutral power-tool', 'aria-label': '停電倒數（按住半秒）' }, iconPower());
+  camTool.classList.add('cam-tool');
   // 停錄後的快速判定
   const verdictBar = el('div', { class: 'verdict-bar', hidden: true, role: 'group', 'aria-label': '這一鏡的判定' });
 
@@ -86,7 +90,7 @@ export function renderDirector(app, params) {
   const stage = el('section', { class: 'dir-stage' }, monA.root, monB.root);
   const linksSheet = buildLinksSheet(params);
   const foot = el('footer', { class: 'dir-foot' },
-    el('div', { class: 'tools left' }, micTool, camTool),
+    el('div', { class: 'tools left' }, micTool, camTool, powerTool),
     el('div', { class: 'sophon-wrap' }, verdictBar, sophon, sophonHint),
     el('div', { class: 'tools right' }, markTool, syncTool, speakerTool, chatTool),
   );
@@ -260,6 +264,7 @@ export function renderDirector(app, params) {
     if (open) { unread = 0; badge.hidden = true; }
   });
   // 定期告訴大家自己的鏡頭、麥克風狀態（新加入的人才知道）
+  const wake = keepScreenOn(); // 導演的 iPad 錄影中不能自己鎖螢幕
   const presenceTimer = setInterval(() => broadcastPresence(net, selfMedia), 8000);
   const whoOf = {}; // 每位演員回報「誰在看我」
   const actorRec = {}; // 每位演員回報的錄影狀態 { s, id, el, n, used, err, bg, at }
@@ -393,6 +398,34 @@ export function renderDirector(app, params) {
     roll.actionAt = Date.now() - roll.startedAt;
   }
 
+  /** 停電：組員和自己的畫面同時倒數；演員不會看到。錄影中會記進場記 */
+  function sendBlackout() {
+    net.send(makeDirectorCommand(params.key, 'cue.blackout', { id: roll?.id || '' }));
+    cue.blackout();
+    if (roll) {
+      roll.blackout = Date.now() - roll.startedAt + BLACKOUT_AT_MS;
+      saveRoll();
+    }
+  }
+  let powerTimer = null;
+  const powerDown = () => {
+    if (powerTimer) return;
+    powerTool.classList.add('holding');
+    powerTimer = setTimeout(() => { powerTimer = null; powerTool.classList.remove('holding'); powerFired = true; sendBlackout(); }, HOLD_MS);
+  };
+  const powerUp = () => {
+    powerTool.classList.remove('holding');
+    clearTimeout(powerTimer);
+    powerTimer = null;
+  };
+  let powerFired = false; // 這一次按住已經送出，放開時不要再跳提示
+  powerTool.addEventListener('pointerdown', (e) => { powerFired = false; if (e.button === 0 || e.pointerType !== 'mouse') powerDown(); });
+  for (const type of ['pointerup', 'pointerleave', 'pointercancel']) powerTool.addEventListener(type, powerUp);
+  powerTool.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); powerFired = false; powerDown(); } });
+  powerTool.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') powerUp(); });
+  powerTool.addEventListener('contextmenu', (e) => e.preventDefault());
+  powerTool.addEventListener('click', () => { if (!powerFired) toast('按住半秒，所有組員就會看到停電倒數'); });
+
   function startRoll() {
     saveSlate();
     // 開錄時導演的麥克風自動關閉，避免聲音傳到演員那邊
@@ -431,6 +464,7 @@ export function renderDirector(app, params) {
         id, scene: roll.scene, takeNo: roll.takeNo, start: roll.startedAt, stop: roll.stoppedAt,
         result: Object.fromEntries(roles.map((r) => [r, roll.failed[r] ? 'failed' : 'ok'])),
         marks: roll.marks,
+        ...(roll.blackout && roll.blackout < roll.stoppedAt - roll.startedAt ? { note: `停電 ${formatElapsed(roll.blackout)}` } : {}),
         files: pendingFiles[id] || { a: [], b: [] },
         specs: pendingSpecs[id] || {},
       });
@@ -546,8 +580,8 @@ export function renderDirector(app, params) {
   // 進行中的這一鏡存在這台電腦，導演頁面被系統重新整理（iPad 在背景太久常發生）也能接著喊 CUT
   function saveRoll() {
     if (!roll) return;
-    const { id, scene, takeNo, startedAt, marks } = roll;
-    storage.set(rollKey, { id, scene, takeNo, startedAt, marks });
+    const { id, scene, takeNo, startedAt, marks, blackout } = roll;
+    storage.set(rollKey, { id, scene, takeNo, startedAt, marks, blackout });
   }
   // 喊過停的鏡頭（最近 50 個）：演員斷線時沒收到停錄，連回來後還在錄這些，就補送停錄
   const stoppedKey = `zhizi.stopped.${params.room}`;
@@ -606,6 +640,8 @@ export function renderDirector(app, params) {
     clearInterval(uiTimer);
     clearInterval(loop);
     clearInterval(presenceTimer);
+    clearTimeout(powerTimer);
+    wake.release();
     stopNetReport();
     onlinePanel.destroy();
     Object.values(pushTimers).forEach(clearInterval);
@@ -703,4 +739,5 @@ function sanitizeStatus(d) {
 }
 
 function iconFlag() { return svgIcon('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'); }
+function iconPower() { return svgIcon('<path d="M12 3v9"/><path d="M7 6.5a8 8 0 1 0 10 0"/>'); }
 function iconBolt() { return svgIcon('<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>'); }

@@ -13,7 +13,8 @@ import { createChatViewer } from './chatview.js';
 import { sanitizeSettings, ratioOf } from '../settings.js';
 import { createMonitor, describeStatus } from './monitor.js';
 import { createCueOverlay } from './cue.js';
-import { startNetReport } from '../netstat.js';
+import { startNetReport, createLateness } from '../netstat.js';
+import { keepScreenOn } from '../media.js';
 
 export function renderCrew(app, params) {
   document.body.dataset.theme = 'sophon';
@@ -141,18 +142,28 @@ function startCrew(app, params, crewName) {
   });
   net.addEventListener('remote', (e) => monitors[e.detail.streamID]?.setStream(e.detail.stream));
   net.addEventListener('remoteState', (e) => monitors[e.detail.streamID]?.setState(e.detail.state));
-  // 導演的無聲口令（Action 倒數、CUT）：要用連結裡的導演金鑰雜湊驗證，別人冒充不了
+  // 監看時螢幕不能自己關掉，不然會漏看停電、CUT 這些口令
+  const wake = keepScreenOn();
+
+  // 導演每 2 秒的回報帶著送出時間，用來算口令有沒有晚到
+  const lateness = createLateness();
+  net.addEventListener('data', (e) => {
+    if (e.detail.data?.t === 'net' && e.detail.streamID === `${params.room}_d`) lateness.note(e.detail.data.at);
+  });
+
+  // 導演的無聲口令（Action 倒數、CUT、停電）：要用連結裡的導演金鑰雜湊驗證，別人冒充不了
   const seenNonces = new Set();
   let warnedOldLink = false;
   net.addEventListener('data', async (e) => {
     const d = e.detail.data;
-    if (d?.t !== 'cmd' || (d.c !== 'cue.action' && d.c !== 'cue.cut')) return;
+    if (d?.t !== 'cmd' || !['cue.action', 'cue.cut', 'cue.blackout'].includes(d.c)) return;
     if (!params.keyHash) {
-      if (!warnedOldLink) { warnedOldLink = true; toast('這是舊的組員連結，收不到導演的 CUT 和 Action。請跟導演重新要一次連結。', { tone: 'error', ms: 8000 }); }
+      if (!warnedOldLink) { warnedOldLink = true; toast('這是舊的組員連結，收不到導演的 CUT、Action 和停電。請跟導演重新要一次連結。', { tone: 'error', ms: 8000 }); }
       return;
     }
     if (!(await acceptDirectorCommand(d, params.keyHash, seenNonces))) return;
     if (d.c === 'cue.action') cue.countdown();
+    else if (d.c === 'cue.blackout') cue.blackout(lateness.of(d.at));
     else cue.cut();
   });
   if (params.mock) window.__zhiziCrew = { net };
@@ -198,6 +209,7 @@ function startCrew(app, params, crewName) {
   return () => {
     clearInterval(presenceTimer);
     stopNetReport();
+    wake.release();
     cue.destroy();
     roster.destroy();
     selfMedia.stop();

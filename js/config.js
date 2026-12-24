@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.8.0', // 網路訊號格、在線名單、CUT 後預設多錄 1 秒
+  version: '0.9.0', // 停電倒數、組員和導演的螢幕不會自動關
 };
 
 // VDO.Ninja 連線設定
