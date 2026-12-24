@@ -2,6 +2,7 @@
 
 import { el } from '../util.js';
 import { createLevelMeter } from '../media.js';
+import { signalBars } from './signal.js';
 
 const STATE_TEXT = {
   waiting: '等待連線',
@@ -15,8 +16,9 @@ const STATE_TEXT = {
  * @param {string} o.name 演員名字
  * @param {'portrait'|'landscape'} o.shape 預設形狀（收到畫面後會依實際比例調整）
  * @param {boolean} o.meter 是否顯示音量表
+ * @param {boolean} o.signal 是否顯示網路訊號格（導演室）
  */
-export function createMonitor({ name, shape = 'landscape', meter = true }) {
+export function createMonitor({ name, shape = 'landscape', meter = true, signal = false }) {
   const video = el('video', { autoplay: true, playsinline: true, 'aria-label': `${name}的畫面` });
   video.muted = true; // 先靜音，等使用者按「開啟聲音」再打開，避免瀏覽器擋掉自動播放
   const stateBox = el('div', { class: 'mon-state' }, el('span', { class: 'mon-state-dot', 'aria-hidden': 'true' }), el('span', { class: 'mon-state-text' }, STATE_TEXT.waiting));
@@ -27,7 +29,8 @@ export function createMonitor({ name, shape = 'landscape', meter = true }) {
   const alertBox = el('div', { class: 'mon-alert', role: 'status', hidden: true });
   // 畫面比例框線：框外變暗，框內就是錄影會留下的範圍
   const guide = el('div', { class: 'mon-guide', 'aria-hidden': 'true', hidden: true });
-  const label = el('div', { class: 'mon-label' }, el('span', { class: 'mon-rec-dot', 'aria-hidden': 'true' }), el('span', { class: 'mon-name' }, name), recBadge, info);
+  const sig = signal ? signalBars() : null;
+  const label = el('div', { class: 'mon-label' }, el('span', { class: 'mon-rec-dot', 'aria-hidden': 'true' }), sig?.root, el('span', { class: 'mon-name' }, name), recBadge, info);
 
   const root = el('figure', { class: `monitor shape-${shape}`, dataset: { state: 'waiting', rec: 'off' } },
     el('div', { class: 'mon-frame' }, video, guide, stateBox, meterBox, label, alertBox),
@@ -84,6 +87,8 @@ export function createMonitor({ name, shape = 'landscape', meter = true }) {
       root.dataset.state = state;
       stateBox.querySelector('.mon-state-text').textContent = STATE_TEXT[state] ?? '';
     },
+    /** 網路訊號格：3 良好、2 普通、1 很弱、0 沒有訊號、null 還不知道 */
+    setSignal(level, text) { sig?.set(level, text); },
     /** 顯示演員回報的規格 */
     setInfo(text) { info.textContent = text || ''; },
     /**

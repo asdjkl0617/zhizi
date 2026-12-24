@@ -13,6 +13,7 @@ import { createChatViewer } from './chatview.js';
 import { sanitizeSettings, ratioOf } from '../settings.js';
 import { createMonitor, describeStatus } from './monitor.js';
 import { createCueOverlay } from './cue.js';
+import { startNetReport } from '../netstat.js';
 
 export function renderCrew(app, params) {
   document.body.dataset.theme = 'sophon';
@@ -130,6 +131,7 @@ function startCrew(app, params, crewName) {
     root.classList.toggle('panel-open', open);
     if (open) { unread = 0; badge.hidden = true; }
   });
+  const stopNetReport = startNetReport(net); // 讓導演知道這支手機的網路狀況
   const presenceTimer = setInterval(() => broadcastPresence(net, selfMedia), 8000);
   net.addEventListener('status', (e) => {
     const map = { connecting: ['連線中', 'wait'], online: ['已連線', 'ok'], reconnecting: ['重新連線中', 'warn'], offline: ['離線', 'bad'] };
@@ -195,6 +197,7 @@ function startCrew(app, params, crewName) {
 
   return () => {
     clearInterval(presenceTimer);
+    stopNetReport();
     cue.destroy();
     roster.destroy();
     selfMedia.stop();

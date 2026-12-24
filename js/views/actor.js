@@ -23,6 +23,7 @@ import { createRoster, iconChat } from '../meet.js';
 import { createTakesPanel, saveTake, memoryChunks } from './takes.js';
 import { createActorChat } from './chatview.js';
 import { createCueOverlay } from './cue.js';
+import { startNetReport } from '../netstat.js';
 import { el, mount, toast, storage, initial, isPhone, cleanText, cleanNumber, randomId } from '../util.js';
 
 export function renderActor(app, params, role) {
@@ -479,6 +480,7 @@ function showCall(ctx, remote) {
 
   const seenNonces = new Set();
   let cutStopTimer = null;
+  let cutStop = { id: '', at: 0 }; // 喊 CUT 之後，這一鏡預定停錄的時間
   ctx.cleanup.push(() => clearTimeout(cutStopTimer));
   net.addEventListener('data', async (e) => {
     const d = e.detail.data;
@@ -501,6 +503,9 @@ function showCall(ctx, remote) {
       }
       case 'rec.stop': {
         const id = typeof d.id === 'string' ? d.id : '';
+        // 剛喊過 CUT：停錄指令走得比 CUT 快一點時，也要等到該多錄的秒數錄滿
+        const wait = id && cutStop.id === id ? cutStop.at - Date.now() : 0;
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
         await stopRecording(id);
         reply({ s: recorder.state === 'idle' ? 'stopped' : recorder.state, id });
         break;
@@ -519,6 +524,7 @@ function showCall(ctx, remote) {
         const stopIn = Number(d.stopIn);
         if (id && Number.isFinite(stopIn) && stopIn >= 0 && stopIn <= 10_000 && recorder.take?.ref === id) {
           clearTimeout(cutStopTimer);
+          cutStop = { id, at: Date.now() + stopIn };
           cutStopTimer = setTimeout(() => stopRecording(id), stopIn);
         }
         break;
@@ -583,6 +589,7 @@ function showCall(ctx, remote) {
       dup: duplicate, // 同一條連結在兩台開著
     });
   }
+  ctx.cleanup.push(startNetReport(net, { heavy: true })); // 讓導演知道這台的網路狀況
   const statusTimer = setInterval(sendStatus, STATUS_INTERVAL_MS);
   ctx.cleanup.push(() => clearInterval(statusTimer));
 

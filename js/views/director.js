@@ -20,6 +20,8 @@ import { sanitizeSettings, ratioOf, loadDirectorSettings, saveDirectorSettings }
 import { createTakeLog, VERDICTS } from '../takelog.js';
 import { createSettingsPanel, createLogPanel } from './panels.js';
 import { createCueOverlay, COUNTDOWN_TOTAL_MS } from './cue.js';
+import { createOnlinePanel } from './online.js';
+import { startNetReport } from '../netstat.js';
 
 export function renderDirector(app, params) {
   document.body.dataset.theme = 'sophon';
@@ -30,8 +32,8 @@ export function renderDirector(app, params) {
   const roles = [ROLE.A, ROLE.B];
   const sidOf = { [ROLE.A]: idA, [ROLE.B]: idB };
   const nameOf = { [ROLE.A]: params.nameA, [ROLE.B]: params.nameB };
-  const monA = createMonitor({ name: params.nameA, shape: 'portrait' });
-  const monB = createMonitor({ name: params.nameB, shape: 'landscape' });
+  const monA = createMonitor({ name: params.nameA, shape: 'portrait', signal: true });
+  const monB = createMonitor({ name: params.nameB, shape: 'landscape', signal: true });
   const monitors = { [idA]: monA, [idB]: monB };
   const monOf = { [ROLE.A]: monA, [ROLE.B]: monB };
 
@@ -47,7 +49,8 @@ export function renderDirector(app, params) {
   // ── 上方資訊列 ──
   const tc = el('span', { class: 'tc', 'aria-live': 'off' }, clock());
   const netChip = el('span', { class: 'chip', dataset: { tone: 'wait' } }, '連線中');
-  const watchers = el('span', { class: 'watchers' }, '');
+  const onlineCount = el('span', { class: 'online-count' }, '0');
+  const onlineButton = el('button', { type: 'button', class: 'btn ghost' }, '在線', onlineCount);
   const linksButton = el('button', { type: 'button', class: 'btn ghost' }, '邀請連結');
   const logButton = el('button', { type: 'button', class: 'btn ghost' }, '場記');
   const settingsButton = el('button', { type: 'button', class: 'btn ghost' }, '錄影設定');
@@ -59,7 +62,7 @@ export function renderDirector(app, params) {
       el('label', { class: 'slate' }, el('span', {}, '鏡'), takeInput),
       tc,
     ),
-    el('div', { class: 'dir-right' }, watchers, logButton, settingsButton, linksButton),
+    el('div', { class: 'dir-right' }, onlineButton, logButton, settingsButton, linksButton),
   );
 
   // ── 智子：開錄／停錄 ──
@@ -81,8 +84,7 @@ export function renderDirector(app, params) {
 
   const people = el('div', { class: 'people', 'aria-label': '導演和組員' });
   const stage = el('section', { class: 'dir-stage' }, monA.root, monB.root);
-  const whoList = el('ul', { class: 'who-list' });
-  const linksSheet = buildLinksSheet(params, whoList);
+  const linksSheet = buildLinksSheet(params);
   const foot = el('footer', { class: 'dir-foot' },
     el('div', { class: 'tools left' }, micTool, camTool),
     el('div', { class: 'sophon-wrap' }, verdictBar, sophon, sophonHint),
@@ -114,7 +116,7 @@ export function renderDirector(app, params) {
   // 側邊面板一次只開一個
   let openPanel = null;
   function togglePanel(panel) {
-    const panels = [settingsPanel, logPanel, viewerRef.current].filter(Boolean);
+    const panels = [settingsPanel, logPanel, onlineRef.current, viewerRef.current].filter(Boolean);
     for (const p of panels) if (p !== panel) p.close();
     const open = panel.toggle();
     openPanel = open ? panel : null;
@@ -122,6 +124,8 @@ export function renderDirector(app, params) {
     return open;
   }
   const viewerRef = { current: null };
+  const onlineRef = { current: null };
+  onlineButton.addEventListener('click', () => togglePanel(onlineRef.current));
   settingsButton.addEventListener('click', () => togglePanel(settingsPanel));
   logButton.addEventListener('click', () => togglePanel(logPanel));
 
@@ -192,6 +196,28 @@ export function renderDirector(app, params) {
   selfMedia.addEventListener('change', () => broadcastPresence(net, selfMedia));
   const roster = createRoster({ net, room: params.room, container: people, self: selfMedia, selfName: '導演' });
 
+  // ── 在線名單與網路狀況 ──
+  const silentOf = {}; // 演員幾秒沒回報了（0 是正常）
+  const onlinePanel = createOnlinePanel({
+    net,
+    room: params.room,
+    names,
+    onUpdate: (sid, s) => {
+      if (monitors[sid]) {
+        monitors[sid].setSignal(s.level, s.text);
+        silentOf[sid] = s.silent || 0;
+      } else roster.tiles.get(sid)?.setSignal(s.level, s.text);
+    },
+    onCount: ({ online, unknown }) => {
+      onlineCount.textContent = String(online);
+      onlineButton.dataset.alert = unknown ? '1' : '';
+      onlineButton.setAttribute('aria-label', `在線名單，${online} 人在線`);
+    },
+    onClose: () => root.classList.remove('panel-open'),
+  });
+  onlineRef.current = onlinePanel;
+  const stopNetReport = startNetReport(net, { onSample: (x) => onlinePanel.setMine(x) });
+
   // ── 喇叭：演員和組員的聲音一起開關 ──
   let soundOn = false;
   speakerTool.addEventListener('click', async () => {
@@ -219,7 +245,7 @@ export function renderDirector(app, params) {
     onClose: () => root.classList.remove('panel-open'),
   });
   const cue = createCueOverlay();
-  root.append(viewer.root, settingsPanel.root, logPanel.root, cue.root);
+  root.append(viewer.root, settingsPanel.root, logPanel.root, onlinePanel.root, cue.root);
   viewerRef.current = viewer;
   let unread = 0;
   const badge = chatTool.querySelector('.tool-badge');
@@ -235,7 +261,6 @@ export function renderDirector(app, params) {
   });
   // 定期告訴大家自己的鏡頭、麥克風狀態（新加入的人才知道）
   const presenceTimer = setInterval(() => broadcastPresence(net, selfMedia), 8000);
-  const viewersOf = {}; // 每位演員回報的組員人數
   const whoOf = {}; // 每位演員回報「誰在看我」
   const actorRec = {}; // 每位演員回報的錄影狀態 { s, id, el, n, used, err, bg, at }
 
@@ -256,7 +281,6 @@ export function renderDirector(app, params) {
     const role = d.role;
     if (d.t === 'status') {
       const safe = sanitizeStatus(d);
-      viewersOf[role] = safe.crew;
       whoOf[role] = safe.who;
       if (safe.rec) actorRec[role] = { ...safe.rec, at: Date.now(), dup: safe.dup };
       stopOrphan(role, safe.rec);
@@ -482,6 +506,7 @@ export function renderDirector(app, params) {
       const alerts = [];
       if (r?.err) alerts.push(r.err);
       if (r?.bg) alerts.push('畫面切到背景了');
+      if (silentOf[sidOf[role]]) alerts.push(`${silentOf[sidOf[role]]} 秒沒有回報，可能斷線了${recording ? '，斷線前正在錄影' : ''}`);
       if (r?.dup) alerts.push('這位演員的連結在兩台裝置或分頁開著，請關掉多的那個');
       mon.setAlert(alerts.join('。'));
     }
@@ -501,33 +526,19 @@ export function renderDirector(app, params) {
   }
   const uiTimer = setInterval(refreshRecUi, 500);
 
-  // ── 監看名單 ──
+  // ── 不明的連線 ──（在線名單在 online.js，這裡只抓「沒報名字的人」）
   let alerted = false;
   function updateWatchers() {
-    const n = Math.max(0, ...Object.values(viewersOf));
-    watchers.textContent = n > 0 ? `${n} 人注視中` : '';
-    // 名單：去掉導演和演員，只列組員的名字；不是 crew: 開頭的就算不明
-    const names = new Set();
     let unknown = 0;
     for (const list of Object.values(whoOf)) {
-      let unknownHere = 0;
-      for (const label of list) {
-        if (label === 'director' || label === 'actor:a' || label === 'actor:b') continue;
-        if (label.startsWith('crew:') && label.length > 5) names.add(label.slice(5));
-        else unknownHere += 1;
-      }
+      const here = list.filter((x) => x !== 'director' && x !== 'actor:a' && x !== 'actor:b' && !(x.startsWith('crew:') && x.length > 5)).length;
       // 同一個不明裝置可能同時在看兩位演員，取較大的數字，不重複計算
-      unknown = Math.max(unknown, unknownHere);
+      unknown = Math.max(unknown, here);
     }
-    whoList.replaceChildren(
-      ...[...names].map((name) => el('li', {}, name)),
-      ...(unknown ? [el('li', { class: 'danger-text' }, `不明的連線 ${unknown} 個`)] : []),
-    );
-    if (!names.size && !unknown) whoList.append(el('li', { class: 'note' }, '目前沒有組員在看'));
-    watchers.dataset.alert = unknown ? '1' : '';
+    onlinePanel.setUnknown(unknown);
     if (unknown && !alerted) {
       alerted = true;
-      toast('有不明的裝置在看畫面。打開「邀請連結」查看，必要時建立新的拍攝房間。', { tone: 'error', ms: 8000 });
+      toast('有不明的裝置在看畫面。打開「在線」查看，必要時建立新的拍攝房間。', { tone: 'error', ms: 8000 });
     }
   }
 
@@ -595,6 +606,8 @@ export function renderDirector(app, params) {
     clearInterval(uiTimer);
     clearInterval(loop);
     clearInterval(presenceTimer);
+    stopNetReport();
+    onlinePanel.destroy();
     Object.values(pushTimers).forEach(clearInterval);
     clearTimeout(verdictTimer);
     clearTimeout(roll?.cutTimer);
@@ -609,7 +622,7 @@ export function renderDirector(app, params) {
 }
 
 /** 導演室裡的邀請連結面板（不用回首頁也能再複製一次） */
-function buildLinksSheet(params, whoList) {
+function buildLinksSheet(params) {
   const session = { room: params.room, password: params.password, key: params.key, name: params.name, nameA: params.nameA, nameB: params.nameB };
   const sheet = el('aside', { class: 'links-sheet', hidden: true, 'aria-label': '邀請連結' });
   (async () => {
@@ -635,8 +648,6 @@ function buildLinksSheet(params, whoList) {
         b.addEventListener('click', async () => toast((await copyText(link)) ? `已複製「${who}」的連結` : '複製失敗'));
         return el('div', { class: 'sheet-row' }, el('span', {}, who), el('div', { class: 'sheet-actions' }, share, b));
       }),
-      el('h2', { class: 'sheet-sub' }, '正在看的人'),
-      whoList,
     );
   })();
   return sheet;

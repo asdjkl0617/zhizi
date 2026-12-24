@@ -10,6 +10,7 @@
 
 import { el, initial, cleanText } from './util.js';
 import { describeMediaError } from './media.js';
+import { signalBars } from './views/signal.js';
 
 // 導演、組員的鏡頭規格：低畫質，把頻寬留給演員
 export const PEER_VIDEO = { width: 640, height: 360, frameRate: 15, maxBitrate: 300 };
@@ -193,6 +194,7 @@ export function createTile({ name, self = false }) {
     el('figcaption', {}, micOff, nameBox),
   );
   let wantAudio = false;
+  let sig = null; // 訊號格：第一次收到資料才放上去（只有導演室會用）
   return {
     root,
     video,
@@ -204,6 +206,10 @@ export function createTile({ name, self = false }) {
     setName(text) { nameBox.textContent = text; },
     setState(state) { root.dataset.state = state; },
     setMicOff(off) { micOff.hidden = !off; },
+    setSignal(level, text) {
+      if (!sig) { sig = signalBars(); nameBox.before(sig.root); }
+      sig.set(level, text);
+    },
     async setAudio(on) {
       wantAudio = on;
       if (self) return true;

@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.7.0', // 直接錄相機、換鏡頭分段加整鏡聲音檔、打字不推走畫面
+  version: '0.8.0', // 網路訊號格、在線名單、CUT 後預設多錄 1 秒
 };
 
 // VDO.Ninja 連線設定

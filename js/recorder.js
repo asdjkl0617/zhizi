@@ -192,7 +192,13 @@ export class Recorder extends EventTarget {
     mr.addEventListener('stop', () => {
       if (this.part?.mr === mr && this.state === 'recording' && !this.rolling) this.emit('unexpected');
     });
+    // 等錄影器回報「真的開始了」才算在錄：導演那邊要兩台都在錄才開始倒數（最多等 1 秒，瀏覽器沒回報也照常往下）
+    const started = new Promise((resolve) => {
+      mr.addEventListener('start', resolve, { once: true });
+      setTimeout(resolve, 1000);
+    });
     mr.start(this.opt.sliceMs);
+    await started;
   }
 
   /** 整鏡不中斷的聲音檔 */

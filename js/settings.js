@@ -99,15 +99,17 @@ export function saveSettings(room, role, settings) {
 }
 
 /** CUT 之後再多錄幾秒才真的停錄（把最後的表演完整錄進去） */
-export const CUT_TAILS = [2, 3, 5];
-const DEFAULT_CUT_TAIL = 3;
+export const CUT_TAILS = [1, 2, 3, 5];
+const DEFAULT_CUT_TAIL = 1; // 12/24 Egg 指定多錄 1 秒（之前預設 3 秒）
+const FLOW_VERSION = 2; // 1 版存下來的 3 秒是舊預設值，不是自己選的，所以改用新預設
 
 /** 導演端的現場選項：自動同步、無聲倒數、CUT 後多錄幾秒 */
 function sanitizeFlow(v) {
   return {
     autoSync: v?.autoSync !== false,
     countdown: v?.countdown !== false,
-    cutTail: CUT_TAILS.includes(v?.cutTail) ? v.cutTail : DEFAULT_CUT_TAIL,
+    cutTail: v?.fv === FLOW_VERSION && CUT_TAILS.includes(v?.cutTail) ? v.cutTail : DEFAULT_CUT_TAIL,
+    fv: FLOW_VERSION,
   };
 }
 

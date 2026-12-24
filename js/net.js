@@ -318,6 +318,17 @@ export class Net extends BaseNet {
     if (this.conflict) { this.conflict = false; this.emit('conflict', { active: false }); }
   }
 
+  /** 目前所有的點對點連線（量網路狀況用；SDK 沒有連線或改版時回傳空的，不影響其他功能） */
+  peerConnections() {
+    const out = [];
+    try {
+      for (const c of this.vdo?.connections?.values?.() || []) {
+        for (const side of [c?.publisher, c?.viewer]) if (side?.pc) out.push(side.pc);
+      }
+    } catch { /* 量不到就算了 */ }
+    return out;
+  }
+
   /** 換掉正在發布的影像或聲音軌（開關鏡頭、換相機用，不用重新連線） */
   async replaceTrack(oldTrack, newTrack) {
     await this.vdo.replaceTrack(oldTrack, newTrack);
@@ -404,6 +415,7 @@ export class MockNet extends BaseNet {
     this.timers = [];
     this.mockRec = { a: { s: 'idle', id: '', start: 0 }, b: { s: 'idle', id: '', start: 0 } };
     this.mockCfg = { a: null, b: null };
+    this.mockNet = { a: { l: 2, r: 210, p: 1.4 }, b: { l: 3, r: 38, p: 0 }, d: { l: 3, r: 30, p: 0 }, cmock01: { l: 3, r: 52, p: 0 }, cmock02: { l: 1, r: 460, p: 9.2 } };
     this.mockDrop = new Set(); // 測試用：這些演員收不到導演指令（模擬斷線）
   }
 
@@ -442,6 +454,7 @@ export class MockNet extends BaseNet {
     }, 1800));
   }
 
+  peerConnections() { return []; }
   async publish() { /* 模擬模式不送出 */ }
   async replaceTrack() { /* 模擬模式不送出 */ }
 
@@ -461,6 +474,7 @@ export class MockNet extends BaseNet {
       this.emit('remote', { streamID, stream });
       this.emit('remoteState', { streamID, state: 'live' });
       if (person) this.emit('label', { streamID, label: person.label });
+      if (person) this.#mockNetReport(person.suffix, streamID);
       if (!isActor) return;
       // 演員會定期廣播狀態
       const role = person.suffix;
@@ -474,6 +488,16 @@ export class MockNet extends BaseNet {
       tick();
       this.timers.push(setInterval(tick, 4000));
     }, portrait ? 700 : 900 + Math.random() * 600));
+  }
+
+  /** 模擬每個人回報網路狀況；測試可以改 mockNet 裡的數字，設成 null 就是不回報 */
+  #mockNetReport(who, streamID) {
+    const tick = () => {
+      const r = this.mockNet[who];
+      if (!this.closed && r) this.emit('data', { uuid: `mock_${who}`, streamID, data: { t: 'net', ...r } });
+    };
+    tick();
+    this.timers.push(setInterval(tick, 2000));
   }
 
   pause(streamID) {
