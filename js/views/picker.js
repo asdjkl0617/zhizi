@@ -48,8 +48,8 @@ export function renderPicker(app, params) {
   enter.addEventListener('click', submitCrew);
   nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) submitCrew(); });
 
-  // 導演：共用連結不含開錄的權限，這台要先用導演連結進去過一次
-  const directorHelp = el('p', { class: 'pick-more note', hidden: true }, '這台還沒有導演權限。請用導演的裝置打開首頁，掃「導演」那一列的 QR Code，做一次就好。');
+  // 導演：舊的演員、組員連結不含開錄的權限，要改用共用連結
+  const directorHelp = el('p', { class: 'pick-more note', hidden: true }, '這台用的是舊連結，不能當導演。請重新掃一次邀請連結的 QR Code。');
 
   const expand = (button, box) => {
     for (const [btn, other] of [[c, crewForm], [d, directorHelp]]) {

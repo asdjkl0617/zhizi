@@ -42,7 +42,10 @@ function route() {
       adoptSession(params)
         .then((session) => rememberRoom(view, { ...params, keyHash: session.keyHash }))
         .catch(() => { /* 存不了也不影響進導演室 */ });
-    } else if (params.keyHash) rememberRoom(view, params); // 很舊的組員連結沒有雜湊，不記
+    } else if (params.keyHash) { // 很舊的組員連結沒有雜湊，不記
+      rememberRoom(view, params);
+      if (view === JOIN && params.key) adoptSession(params).catch(() => { /* 存不了就只有這次能選導演 */ });
+    }
   }
 
   try {

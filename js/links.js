@@ -5,8 +5,9 @@
 //   導演 #/d?r=房間&p=密碼&k=導演金鑰&s=房間名稱&na=戶外演員&nb=房間演員
 //   演員 #/a 或 #/b?r=房間&p=密碼&h=導演金鑰的雜湊&s=...&na=...&nb=...
 //   組員 #/c?r=房間&p=密碼&h=導演金鑰的雜湊&s=...&na=...&nb=...
-//   共用 #/j?r=房間&p=密碼&h=導演金鑰的雜湊&s=...&na=...&nb=...（打開後選身分，平常只要分享這一條）
-// 共用連結、演員和組員只拿到導演金鑰的雜湊，用來驗證「這個指令真的來自導演」；雜湊推不回金鑰，所以沒辦法冒充導演。
+//   共用 #/j?r=房間&p=密碼&h=導演金鑰的雜湊&k=導演金鑰&s=...&na=...&nb=...（打開後選身分，平常只要分享這一條）
+// 共用連結含導演金鑰：劇組人少，誰都可以選導演（12/27 Egg 決定）。所以這條只能給劇組，外流就建新房間。
+// 進到演員、組員的畫面後，網址只剩導演金鑰的雜湊，用來驗證「這個指令真的來自導演」；雜湊推不回金鑰，所以沒辦法冒充導演。
 // 組員收到的導演指令只有現場口令（Action、CUT），不能開關錄影。
 
 import { ROLE, STORE } from './config.js';
@@ -50,7 +51,7 @@ export function getSession(id) {
 
 /**
  * 記住這台裝置在哪一間房間：打開過任何一條有效的連結，之後直接打開智子就會看到「選身分」。
- * 只存在這台裝置的瀏覽器裡，內容跟連結本身一樣，不含導演金鑰。
+ * 只存在這台裝置的瀏覽器裡。導演金鑰另外存在房間清單（adoptSession），這裡不重複存。
  */
 export function rememberRoom(view, params) {
   const last = view === JOIN ? recallRoom()?.last || '' : view;
@@ -73,13 +74,14 @@ export function roleHash(role, params) {
   const q = { r: params.room, p: params.password, s: params.name, na: params.nameA, nb: params.nameB };
   if (role === ROLE.DIRECTOR) {
     const session = listSessions().find((x) => x.room === params.room);
-    return session ? `#/${role}?${new URLSearchParams({ ...q, k: session.key })}` : null;
+    const key = params.key || session?.key;
+    return key ? `#/${role}?${new URLSearchParams({ ...q, k: key })}` : null;
   }
   return `#/${role}?${new URLSearchParams({ ...q, h: params.keyHash })}`;
 }
 
 /**
- * 用導演連結在另一台裝置進入導演室時，把房間也存進這台。
+ * 用共用連結或導演連結打開時，把房間也存進這台。
  * 這樣 Mac 建立的房間，在 iPad 首頁一樣看得到、一樣能分享連結，不會又去建一間新的。
  */
 export async function adoptSession(params) {
@@ -124,7 +126,7 @@ export function buildLinks(session) {
     [ROLE.A]: make(ROLE.A, { h: session.keyHash }),
     [ROLE.B]: make(ROLE.B, { h: session.keyHash }),
     [ROLE.CREW]: make(ROLE.CREW, { h: session.keyHash }),
-    [JOIN]: make(JOIN, { h: session.keyHash }),
+    [JOIN]: make(JOIN, { h: session.keyHash, k: session.key }),
   };
 }
 
@@ -157,7 +159,7 @@ export function parseRoute(hash = location.hash) {
   if (role === ROLE.CREW && params.keyHash && !/^[0-9a-f]{24}$/.test(params.keyHash)) {
     return { view: role, params, error: '這條組員連結不完整。請跟導演重新要一次連結。' };
   }
-  if (role === JOIN && !/^[0-9a-f]{24}$/.test(params.keyHash)) {
+  if (role === JOIN && (!/^[0-9a-f]{24}$/.test(params.keyHash) || (params.key && (params.key.length < 16 || params.key.length > 64)))) {
     return { view: role, params, error: '這條連結不完整。請跟導演重新要一次連結。' };
   }
   if ((role === ROLE.A || role === ROLE.B) && !/^[0-9a-f]{24}$/.test(params.keyHash)) {

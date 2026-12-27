@@ -691,7 +691,7 @@ function buildLinksSheet(params) {
     if (svg) qr.innerHTML = svg; // 本機的 QR 元件自己畫的圖，不含外來文字
     sheet.append(
       el('h2', {}, '邀請連結'),
-      el('p', { class: 'note' }, '演員和組員都用這一條，打開後選自己的身分。換了新的裝置，掃這個就好。'),
+      el('p', { class: 'note' }, '大家都用這一條，打開後選自己的身分。換了新的裝置，掃這個就好。'),
       qr,
       el('div', { class: 'sheet-actions' }, share, copy),
       el('a', { class: 'btn small ghost', href: '#/' }, '回到首頁'),

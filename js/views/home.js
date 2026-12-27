@@ -66,12 +66,11 @@ function createPanel() {
   );
 }
 
-/** 拍攝房間建好之後：大家共用一條，導演自己一條 */
+/** 拍攝房間建好之後：大家共用一條 */
 function sessionPanel(session) {
   const links = buildLinks(session);
   const rows = [
-    { role: JOIN, title: '所有人共用', note: `${session.nameA}、${session.nameB}和組員都用這一條，打開後選自己的身分`, link: links[JOIN] },
-    { role: ROLE.DIRECTOR, title: '導演', note: '只給自己，含有開錄的權限。換裝置當導演時，用那台掃 QR Code', link: links[ROLE.DIRECTOR] },
+    { role: JOIN, title: '所有人共用', note: '打開後選自己的身分。只給劇組，不要貼到公開的地方', link: links[JOIN] },
   ];
   return el('section', { class: 'panel links' },
     el('div', { class: 'links-head' },
@@ -110,8 +109,7 @@ function linkRow({ role, title, note, link }) {
       el('strong', {}, title),
       el('span', { class: 'note' }, note),
     ),
-    // 導演連結含有開錄的權限，不放分享鈕，避免一不小心 AirDrop 給組員
-    el('div', { class: 'link-actions' }, role === ROLE.DIRECTOR ? null : shareButton, copyButton, qrButton),
+    el('div', { class: 'link-actions' }, shareButton, copyButton, qrButton),
     qrBox,
   );
 }
