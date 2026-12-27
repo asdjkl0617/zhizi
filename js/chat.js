@@ -104,7 +104,7 @@ export class ChatBook extends EventTarget {
   }
 }
 
-function cleanMessage(text) {
+export function cleanMessage(text) {
   // 訊息可以換行，所以保留 \n，其他控制字元去掉
   return String(text ?? '')
     .replace(/\r\n?/g, '\n')

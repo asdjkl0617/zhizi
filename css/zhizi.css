@@ -850,3 +850,35 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .pick-more[hidden] { display: none; }
 .picker .switch-id { align-self: flex-start; padding: 0; }
 @media (prefers-reduced-motion: reduce) { .pick-dot { transition: none; } }
+
+/* ── 螢幕補光 ── 對方的畫面縮小，四周是亮的，用螢幕照亮演員的臉（js/light.js） */
+.call { --lx: 0px; --lt: 0px; --lb: 0px; }
+.call[data-light='1'] { --lx: 18px; --lt: calc(30px + var(--safe-top)); --lb: 48px; }
+.call[data-light='2'] { --lx: 40px; --lt: calc(60px + var(--safe-top)); --lb: 104px; }
+.call[data-light='3'] { --lx: 40px; --lt: calc(28px + var(--safe-top)); --lb: 56%; }
+.call:not([data-light='0']) { background: var(--fill, #fff); }
+.call:not([data-light='0']) .call-remote { inset: var(--lt) auto auto var(--lx); width: calc(100% - 2 * var(--lx)); height: calc(100% - var(--lt) - var(--lb)); border-radius: 14px; background: var(--sky); }
+.call:not([data-light='0']) .call-waiting { inset: var(--lt) var(--lx) var(--lb); border-radius: 14px; }
+.call:not([data-light='0']) .call-self { top: calc(var(--lt) + 12px); right: calc(var(--lx) + 12px); }
+.call:not([data-light='0']) .call-strip { top: calc(var(--lt) + 12px); left: calc(var(--lx) + 12px); max-width: calc(100% - 28vw - 2 * var(--lx) - 48px); }
+/* 錄影紅框改圍在對方的畫面外面，亮的地方保持乾淨 */
+.call:not([data-light='0']) .rec-mark { inset: calc(var(--lt) - 6px) calc(var(--lx) - 6px) calc(var(--lb) - 6px); border-radius: 20px; }
+.call:not([data-light='0']) .rec-dot { top: 20px; left: 20px; }
+.call:not([data-light='0']) .rec-mark { z-index: 7; }
+/* 弱、中：訊息收在對方的畫面裡，不跨到外圍的亮框 */
+.call[data-light='1'] .float-chat, .call[data-light='2'] .float-chat { padding-left: calc(var(--lx) + 10px); padding-right: calc(var(--lx) + 10px); padding-bottom: calc(var(--lb) + 10px); }
+.call[data-light='2'] .float-chat.open { padding-bottom: calc(18px + var(--safe-bottom)); }
+.call[data-light='2'] .float-chat.open .float-feed { margin-bottom: calc(var(--lb) - 72px); }
+/* 強：訊息在畫面下方的亮處，不蓋住對方；時間改成深色才看得到 */
+.call[data-light='3'] .float-feed .msg-time { color: #46536A; }
+.call[data-light='3'] .float-feed .bubble { background: #22304C; }
+.call[data-light='3'] .float-feed .msg.mine .bubble { background: #3B63B5; }
+@media (min-width: 700px) and (orientation: landscape) {
+  .call[data-light='1'] { --lx: 3vw; --lt: 4vh; --lb: 5vh; }
+  .call[data-light='2'] { --lx: 8vw; --lt: 7vh; --lb: 13vh; }
+  .call[data-light='3'] { --lx: 24vw; --lt: 4vh; --lb: 44%; }
+}
+.light-box { display: grid; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--hair); }
+.light-row { display: grid; gap: 8px; }
+.light-row strong { font-size: 15px; font-weight: 500; }
+.light-row .seg button:disabled { opacity: 0.4; cursor: default; }

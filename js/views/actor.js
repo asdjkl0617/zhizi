@@ -24,6 +24,8 @@ import { createTakesPanel, saveTake, memoryChunks } from './takes.js';
 import { createActorChat } from './chatview.js';
 import { createCueOverlay } from './cue.js';
 import { startNetReport } from '../netstat.js';
+import { createMsgMarks } from '../msglog.js';
+import { loadLight, saveLight, sanitizeLight, lightHex } from '../light.js';
 import { el, mount, toast, storage, initial, isPhone, cleanText, cleanNumber, randomId } from '../util.js';
 
 export function renderActor(app, params, role) {
@@ -237,6 +239,33 @@ function showCall(ctx, remote) {
   });
   chatBtn.addEventListener('click', () => chat.open());
 
+  // ── 訊息時間表：訊息出現在這台畫面上時，記下是這一鏡的第幾秒（後製重做聊天室用）──
+  const marks = createMsgMarks(params.room, role, net);
+  book.addEventListener('message', (e) => {
+    const { msg, mine } = e.detail;
+    const meta = currentMeta;
+    if (!meta?.mediaStart) return; // 沒在錄
+    if (!mine && msg.ts < meta.startedAt - 3000) return; // 斷線後補來的舊訊息，不屬於這一鏡
+    const now = Date.now();
+    const take = recorder.take;
+    marks.add({
+      m: msg.id, from: msg.from, text: msg.text, ts: msg.ts, id: meta.id, sc: meta.scene, tn: meta.takeNo,
+      ms: now - meta.mediaStart, part: take?.part || 1, pms: take ? now - take.startedAt : 0, f: take ? `${take.name}.${take.ext}` : '',
+    });
+  });
+  net.addEventListener('hello', (e) => { if (e.detail.label === 'director') marks.resendTo(e.detail.uuid); });
+
+  // ── 螢幕補光：對方的畫面縮小，四周變亮，照亮演員的臉 ──
+  let light = loadLight(params.room, role);
+  function applyLight() {
+    const level = isPhone() && facing === 'environment' ? 0 : light.l; // 拍外面時不補光
+    root.dataset.light = String(level);
+    root.style.setProperty('--fill', lightHex(light.c));
+    // 瀏覽器自己的上下列會跟著網頁底色走，一起變亮
+    document.body.style.background = level ? lightHex(light.c) : '';
+  }
+  ctx.cleanup.push(() => { document.body.style.background = ''; });
+
   // ── 防止螢幕關掉 ──
   const wake = keepScreenOn();
   ctx.cleanup.push(() => wake.release());
@@ -336,6 +365,7 @@ function showCall(ctx, remote) {
       // 這一段實際錄出的規格，導演的場記上看得到；聲音檔沒有影像規格
       spec: kind === 'audio' ? null : { w: take.width, h: take.height, fps: take.fps, mbps: take.mbps, frames: take.frames, dropped: take.dropped, filled: take.filled, cam: take.camera, mode: take.mode },
     });
+    if (ended) marks.resendTake(take.ref || take.id); // 錄影中導演剛好斷線的話，這裡補齊
     await refreshStorageInfo();
     sendStatus();
     if (takesPanel.isOpen) takesPanel.refresh();
@@ -379,6 +409,7 @@ function showCall(ctx, remote) {
         name: takeFileBase({ scene: meta.scene, takeNo: meta.takeNo, name: ctx.me }),
         baseName: takeFileBase({ scene: meta.scene, takeNo: meta.takeNo, name: ctx.me }),
       }, recorderOptions(ctx.settings));
+      if (currentMeta?.id === meta.id) currentMeta.mediaStart = recorder.take?.startedAt || Date.now();
     } catch (err) {
       recError = `沒辦法開始錄影：${err.message}`;
       toast(recError, { tone: 'error', ms: 6000 });
@@ -535,6 +566,12 @@ function showCall(ctx, remote) {
         syncMark();
         reply({ s: 'synced', id: typeof d.id === 'string' ? d.id.slice(0, 24) : '' });
         break;
+      case 'light.set':
+        light = sanitizeLight(d.v, light);
+        saveLight(params.room, role, light);
+        applyLight();
+        sendStatus();
+        break;
       case 'settings.set': {
         const next = sanitizeSettings(d.s);
         if (recorder.state !== 'idle' || splitting || resumePending) {
@@ -587,6 +624,7 @@ function showCall(ctx, remote) {
         h: recorder.state !== 'idle' ? recorder.take?.height || 0 : 0,
       },
       cfg: ctx.settings,
+      lt: light,
       pend: !!pendingSettings,
       dup: duplicate, // 同一條連結在兩台開著
     });
@@ -647,9 +685,12 @@ function showCall(ctx, remote) {
     const ok = await swapVideo({ facingMode: facing });
     if (!ok) facing = facing === 'user' ? 'environment' : 'user'; // 換失敗：還是原本那顆
     self.classList.toggle('mirror', facing === 'user');
+    applyLight();
     flipping = false;
     showControls();
   });
+
+  applyLight();
 
   /**
    * 重新開相機並換進通話和錄影（不中斷）。

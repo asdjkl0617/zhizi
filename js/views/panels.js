@@ -2,6 +2,8 @@
 
 import { FIELDS, CUT_TAILS, describeSettings, sanitizeSettings } from '../settings.js';
 import { VERDICTS, fmtMs, toCSV } from '../takelog.js';
+import { toText } from '../msglog.js';
+import { LIGHT_LEVELS, LIGHT_COLORS } from '../light.js';
 import { el, toast, cleanText } from '../util.js';
 
 /**
@@ -12,12 +14,43 @@ import { el, toast, cleanText } from '../util.js';
  * @param {(roles:string[], settings:object) => void} o.onApply
  * @param {(key:string, value:any) => void} o.onFlow 現場選項改變（autoSync、countdown、cutTail）
  */
-export function createSettingsPanel({ initial, names, onApply, onFlow, onClose }) {
+export function createSettingsPanel({ initial, names, onApply, onLight, onFlow, onClose }) {
   let target = 'both'; // 'both' | 'a' | 'b'
   const current = { a: { ...initial.a }, b: { ...initial.b } };
 
   // 每位演員目前的狀態（演員機回報）
   const stateLine = { a: el('p', { class: 'cfg-state' }), b: el('p', { class: 'cfg-state' }) };
+
+  // 螢幕補光：按了馬上生效，不用按推送；顯示的是演員那台回報的狀態
+  const lightOf = { a: null, b: null };
+  const lightRows = {};
+  const lightSeg = (role, key, options, label) => {
+    const buttons = options.map(([v, text]) => {
+      const b = el('button', { type: 'button', role: 'radio', 'aria-checked': 'false', disabled: true, dataset: { v: String(v) } }, text);
+      b.addEventListener('click', () => onLight(role, { ...lightOf[role], [key]: v }));
+      return b;
+    });
+    return { key, buttons, root: el('div', { class: 'seg', role: 'radiogroup', 'aria-label': label }, buttons) };
+  };
+  const lightBox = el('section', { class: 'light-box' },
+    el('h3', {}, '螢幕補光'),
+    ...['a', 'b'].map((r) => {
+      const level = lightSeg(r, 'l', LIGHT_LEVELS, `${names[r]}的補光強度`);
+      const color = lightSeg(r, 'c', LIGHT_COLORS, `${names[r]}的補光顏色`);
+      lightRows[r] = [level, color];
+      return el('div', { class: 'light-row', dataset: { role: r } }, el('strong', {}, names[r]), level.root, color.root);
+    }),
+    el('p', { class: 'note' }, '馬上生效，錄影中也能調。翻到後鏡頭會自動關，翻回來再亮。螢幕亮度要先手動調到最亮。'),
+  );
+  const setLight = (role, v) => {
+    lightOf[role] = v;
+    for (const { key, buttons } of lightRows[role]) {
+      for (const b of buttons) {
+        b.setAttribute('aria-checked', String(!!v && b.dataset.v === String(v[key])));
+        b.disabled = !v || (key === 'c' && v.l === 0); // 沒連上、或補光關著時不能選顏色
+      }
+    }
+  };
 
   // 套用對象
   const seg = el('div', { class: 'seg', role: 'radiogroup', 'aria-label': '套用到' });
@@ -89,6 +122,7 @@ export function createSettingsPanel({ initial, names, onApply, onFlow, onClose }
   const root = el('aside', { class: 'side-panel', hidden: true, 'aria-label': '錄影設定' },
     el('header', {}, el('h2', {}, '錄影設定'), close),
     el('div', { class: 'side-body' },
+      lightBox,
       el('section', { class: 'cfg-now' },
         el('h3', {}, names.a), stateLine.a,
         el('h3', {}, names.b), stateLine.b,
@@ -111,6 +145,7 @@ export function createSettingsPanel({ initial, names, onApply, onFlow, onClose }
     get isOpen() { return !root.hidden; },
     toggle() { root.hidden = !root.hidden; return !root.hidden; },
     close() { root.hidden = true; },
+    setLight,
     /** 更新某位演員回報的狀態 */
     setState(role, { cfg, pend, w, h, fps, cap, recW, recH }) {
       if (!cfg) { stateLine[role].textContent = '還沒連上'; return; }
@@ -138,13 +173,14 @@ export function createSettingsPanel({ initial, names, onApply, onFlow, onClose }
  * @param {ReturnType<import('../takelog.js').createTakeLog>} log
  * @param {{ names:{a,b}, sessionName:string }} o
  */
-export function createLogPanel(log, { names, sessionName, onClose }) {
+export function createLogPanel(log, { names, msgLog, sessionName, onClose }) {
   const list = el('ol', { class: 'log-list' });
   const empty = el('p', { class: 'chat-empty' }, '還沒有錄過任何一鏡');
-  const exportBtn = el('button', { type: 'button', class: 'btn small' }, '匯出 CSV');
+  const exportBtn = el('button', { type: 'button', class: 'btn small' }, '匯出場記');
+  const msgBtn = el('button', { type: 'button', class: 'btn small' }, '匯出訊息');
   const close = el('button', { type: 'button', class: 'btn small ghost' }, '關閉');
   const root = el('aside', { class: 'side-panel', hidden: true, 'aria-label': '場記' },
-    el('header', {}, el('h2', {}, '場記'), el('div', { class: 'chat-viewer-actions' }, exportBtn, close)),
+    el('header', {}, el('h2', {}, '場記'), el('div', { class: 'chat-viewer-actions' }, msgBtn, exportBtn, close)),
     empty,
     list,
   );
@@ -153,15 +189,21 @@ export function createLogPanel(log, { names, sessionName, onClose }) {
   exportBtn.addEventListener('click', () => {
     const entries = log.list();
     if (!entries.length) { toast('還沒有可以匯出的紀錄'); return; }
-    const blob = new Blob([toCSV(entries, names)], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+    download(toCSV(entries, names), 'text/csv', '場記', 'csv');
+  });
+  msgBtn.addEventListener('click', () => {
+    if (!msgLog.list().length) { toast('錄影中傳的訊息才會記時間，目前還沒有'); return; }
+    download(toText(msgLog.list(), log.list(), names, sessionName || '智子'), 'text/plain', '訊息時間表', 'txt');
+  });
+  function download(content, type, kind, ext) {
+    const url = URL.createObjectURL(new Blob([content], { type: `${type};charset=utf-8` }));
     const d = new Date();
-    const a = el('a', { href: url, download: `場記_${cleanText(sessionName, 30).replace(/[\\/:*?"<>|\s]+/g, '') || '智子'}_${d.getMonth() + 1}${String(d.getDate()).padStart(2, '0')}.csv` });
+    const a = el('a', { href: url, download: `${kind}_${cleanText(sessionName, 30).replace(/[\\/:*?"<>|\s]+/g, '') || '智子'}_${d.getMonth() + 1}${String(d.getDate()).padStart(2, '0')}.${ext}` });
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
-  });
+  }
 
   const row = (e) => {
     const dur = fmtMs((e.stop || e.start) - e.start);
@@ -185,7 +227,7 @@ export function createLogPanel(log, { names, sessionName, onClose }) {
     return el('li', { class: `log-row verdict-${e.verdict || 'none'}` },
       el('div', { class: 'log-head' },
         el('strong', {}, `場 ${e.scene}　鏡 ${e.takeNo}`),
-        el('span', { class: 'note' }, `${when} 開始，${dur}`),
+        el('span', { class: 'note' }, `${when} 開始，${dur}${msgLog.count(e.id) ? `，訊息 ${msgLog.count(e.id)} 則` : ''}`),
       ),
       verdicts,
       e.marks?.length ? el('p', { class: 'log-marks' }, `打點：${e.marks.map(fmtMs).join('、')}`) : null,
@@ -202,6 +244,7 @@ export function createLogPanel(log, { names, sessionName, onClose }) {
     list.replaceChildren(...entries.map(row));
   };
   log.addEventListener('change', render);
+  msgLog.addEventListener('change', render);
   render();
 
   return {

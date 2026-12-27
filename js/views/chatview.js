@@ -54,6 +54,9 @@ export function createActorChat(book, { partner, names, onOpenChange }) {
     return li;
   };
   const scrollEnd = () => requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; });
+  // 鍵盤跳出來、補光改變時訊息區的大小會變，要停在最新一則
+  const resized = 'ResizeObserver' in window ? new ResizeObserver(() => { if (open) scrollEnd(); }) : null;
+  resized?.observe(feed);
   const renderHistory = () => {
     feed.replaceChildren(...book.messages.slice(-30).map((m) => item(m, m.from === book.myRole, false)));
     scrollEnd();
@@ -106,7 +109,7 @@ export function createActorChat(book, { partner, names, onOpenChange }) {
       feed.replaceChildren();
       onOpenChange?.(false);
     },
-    destroy() {},
+    destroy() { resized?.disconnect(); },
   };
   return api;
 }

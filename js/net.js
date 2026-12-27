@@ -460,6 +460,7 @@ export class MockNet extends BaseNet {
     this.timers = [];
     this.mockRec = { a: { s: 'idle', id: '', start: 0 }, b: { s: 'idle', id: '', start: 0 } };
     this.mockCfg = { a: null, b: null };
+    this.mockLight = { a: { l: 2, c: 'w' }, b: { l: 0, c: 'w' } };
     this.mockNet = { a: { l: 2, r: 210, p: 1.4 }, b: { l: 3, r: 38, p: 0 }, d: { l: 3, r: 30, p: 0 }, cmock01: { l: 3, r: 52, p: 0 }, cmock02: { l: 1, r: 460, p: 9.2 } };
     this.mockDrop = new Set(); // 測試用：這些演員收不到導演指令（模擬斷線）
   }
@@ -527,7 +528,7 @@ export class MockNet extends BaseNet {
         if (this.closed) return;
         this.emit('data', {
           uuid: `mock_${role}`, streamID,
-          data: { t: 'status', role, rec: this.#mockRecStatus(role), cfg: this.mockCfg[role] || undefined, w: portrait ? 720 : 1280, h: portrait ? 1280 : 720, fps: portrait ? 23.98 : 24, mic: true, viewers: 5, crew: 2, who: ['director', role === 'a' ? 'actor:b' : 'actor:a', 'crew:燈光', 'crew:收音'] },
+          data: { t: 'status', role, rec: this.#mockRecStatus(role), cfg: this.mockCfg[role] || undefined, lt: this.mockLight[role], w: portrait ? 720 : 1280, h: portrait ? 1280 : 720, fps: portrait ? 23.98 : 24, mic: true, viewers: 5, crew: 2, who: ['director', role === 'a' ? 'actor:b' : 'actor:a', 'crew:燈光', 'crew:收音'] },
         });
       };
       tick();
@@ -588,6 +589,8 @@ export class MockNet extends BaseNet {
         reply({ s: 'saved', id: data.id, bytes, name: `S1_T01_${role === 'a' ? '戶外' : '房間'}_模擬.mp4`, spec: { w: role === 'a' ? 1080 : 1920, h: role === 'a' ? 1920 : 1080, fps: 24, mbps: 58.4, frames: 240, dropped: role === 'a' ? 0 : 12, filled: role === 'a' ? 18 : 0 } });
       } else if (data.c === 'settings.set' && data.s) {
         this.mockCfg[role] = data.s;
+      } else if (data.c === 'light.set' && data.v) {
+        this.mockLight[role] = data.v;
       }
     }
     return true;

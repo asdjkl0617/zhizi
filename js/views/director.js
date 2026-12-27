@@ -23,6 +23,8 @@ import { createCueOverlay, COUNTDOWN_TOTAL_MS, BLACKOUT_AT_MS } from './cue.js';
 import { keepScreenOn } from '../media.js';
 import { createOnlinePanel } from './online.js';
 import { startNetReport } from '../netstat.js';
+import { createMsgLog } from '../msglog.js';
+import { sanitizeLight, sameLight } from '../light.js';
 
 export function renderDirector(app, params) {
   document.body.dataset.theme = 'sophon';
@@ -112,10 +114,12 @@ export function renderDirector(app, params) {
       for (const r of targetRoles) { dset[r] = settings; pushSettings(r); }
       saveDirectorSettings(params.room, dset);
     },
+    onLight: (role, v) => pushLight(role, v),
     onFlow: (key, value) => { dset[key] = value; saveDirectorSettings(params.room, dset); },
     onClose: () => root.classList.remove('panel-open'),
   });
-  const logPanel = createLogPanel(takeLog, { names, sessionName: params.name, onClose: () => root.classList.remove('panel-open') });
+  const msgLog = createMsgLog(params.room);
+  const logPanel = createLogPanel(takeLog, { names, msgLog, sessionName: params.name, onClose: () => root.classList.remove('panel-open') });
 
   // 側邊面板一次只開一個
   let openPanel = null;
@@ -151,6 +155,37 @@ export function renderDirector(app, params) {
     };
     tick();
     pushTimers[role] = setInterval(tick, 2000);
+  }
+  /** 螢幕補光：馬上生效，錄影中也能調；重送到演員回報一致為止（最多 12 秒） */
+  const lightTimers = {};
+  const lightWant = {}; // 還沒被演員確認的調整
+  const lightNow = {}; // 演員回報的補光
+  function pushLight(role, v) {
+    clearInterval(lightTimers[role]);
+    lightWant[role] = v;
+    settingsPanel.setLight(role, v);
+    const t0 = Date.now();
+    const tick = () => {
+      if (Date.now() - t0 > 12_000) {
+        clearInterval(lightTimers[role]);
+        lightWant[role] = null;
+        settingsPanel.setLight(role, lightNow[role] || null);
+        toast(`${names[role]} 沒有回應補光，請確認那台裝置有連上。`, { tone: 'error', ms: 6000 });
+        return;
+      }
+      net.send(makeDirectorCommand(params.key, 'light.set', { v }), { streamID: sidOf[role] });
+    };
+    tick();
+    lightTimers[role] = setInterval(tick, 1500);
+  }
+  function lightReported(role, v) {
+    lightNow[role] = v;
+    if (lightWant[role]) {
+      if (!sameLight(v, lightWant[role])) return; // 舊的回報，等下一次
+      clearInterval(lightTimers[role]);
+      lightWant[role] = null;
+    }
+    settingsPanel.setLight(role, v);
   }
   const actorCfg = {}; // 演員回報的設定與實際值
 
@@ -295,9 +330,12 @@ export function renderDirector(app, params) {
         actorCfg[role] = { cfg: safe.cfg, pend: safe.pend };
         monOf[role].setGuide(ratioOf(safe.cfg.ar));
       }
+      if (safe.lt) lightReported(role, safe.lt);
       settingsPanel.setState(role, { cfg: safe.cfg, pend: safe.pend, w: safe.w, h: safe.h, fps: safe.fps, cap: safe.cap, recW: safe.rec?.w, recH: safe.rec?.h });
       updateWatchers();
       refreshRecUi();
+    } else if (d.t === 'msgpos') {
+      if (net.labelOf?.(e.detail.uuid) === `actor:${role}`) msgLog.receive(d); // 要真的是那位演員傳的
     } else if (d.t === 'rec') {
       // 演員對開錄、停錄指令的確認
       const s = typeof d.s === 'string' ? d.s : '';
@@ -656,6 +694,7 @@ export function renderDirector(app, params) {
     stopNetReport();
     onlinePanel.destroy();
     Object.values(pushTimers).forEach(clearInterval);
+    Object.values(lightTimers).forEach(clearInterval);
     clearTimeout(verdictTimer);
     clearTimeout(roll?.cutTimer);
     cue.destroy();
@@ -744,6 +783,7 @@ function sanitizeStatus(d) {
     rec,
     cfg: d.cfg && typeof d.cfg === 'object' ? sanitizeSettings(d.cfg) : null,
     cap: d.cap && typeof d.cap === 'object' ? { w: cleanNumber(d.cap.w, 0, 16384), h: cleanNumber(d.cap.h, 0, 16384), fps: cleanNumber(d.cap.fps, 0, 480) } : null,
+    lt: d.lt && typeof d.lt === 'object' ? sanitizeLight(d.lt) : null,
     pend: d.pend === true,
     dup: d.dup === true,
   };
