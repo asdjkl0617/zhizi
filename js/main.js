@@ -2,9 +2,10 @@
 // 依網址 # 後面的路徑決定要畫哪個畫面；切換路徑時先清掉上一個畫面的連線。
 
 import { ROLE, APP } from './config.js';
-import { parseRoute, rememberMe, recallMe, adoptSession } from './links.js';
+import { parseRoute, rememberRoom, recallRoom, adoptSession, currentSession, buildLinks, JOIN } from './links.js';
 import { el, mount, toast } from './util.js';
 import { renderHome } from './views/home.js';
+import { renderPicker } from './views/picker.js';
 import { renderDirector } from './views/director.js';
 import { renderCrew } from './views/crew.js';
 import { renderActor } from './views/actor.js';
@@ -21,10 +22,12 @@ function route() {
   try { cleanup?.(); } catch { /* 上一個畫面已經清掉 */ }
   cleanup = null;
 
-  // 直接打開智子（網址後面什麼都沒有）：這台有身分就直接進房間。首頁的網址是 #/，不會被帶走
-  if (!location.hash || location.hash === '#') {
-    const me = recallMe();
-    if (me) history.replaceState(null, '', me.hash);
+  // 直接打開智子（網址後面什麼都沒有），或按「換身分」（#/who）：這台知道房間就去選身分。
+  // 首頁（管理房間、分享連結）的網址是 #/，不會被帶走
+  if (!location.hash || location.hash === '#' || location.hash === '#/who') {
+    const session = currentSession();
+    const hash = recallRoom()?.hash || (session && `#${buildLinks(session)[JOIN].split('#')[1]}`);
+    history.replaceState(null, '', hash || '#/');
   }
 
   const { view, params, error } = parseRoute();
@@ -35,13 +38,17 @@ function route() {
   }
 
   if (view !== 'home' && !params.mock) {
-    rememberMe(location.hash);
-    if (view === ROLE.DIRECTOR) adoptSession(params).catch(() => { /* 存不了也不影響進導演室 */ });
+    if (view === ROLE.DIRECTOR) {
+      adoptSession(params)
+        .then((session) => rememberRoom(view, { ...params, keyHash: session.keyHash }))
+        .catch(() => { /* 存不了也不影響進導演室 */ });
+    } else if (params.keyHash) rememberRoom(view, params); // 很舊的組員連結沒有雜湊，不記
   }
 
   try {
     switch (view) {
       case ROLE.DIRECTOR: cleanup = renderDirector(app, params); break;
+      case JOIN: cleanup = renderPicker(app, params); break;
       case ROLE.CREW: cleanup = renderCrew(app, params); break;
       case ROLE.A:
       case ROLE.B: cleanup = renderActor(app, params, view); break;

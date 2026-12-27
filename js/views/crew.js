@@ -88,7 +88,7 @@ function startCrew(app, params, crewName) {
     el('strong', {}, params.name || '監看'),
     netChip,
     el('span', { class: 'spacer' }),
-    el('a', { class: 'switch-id', href: '#/' }, '換身分'),
+    el('a', { class: 'switch-id', href: '#/who' }, '換身分'),
   );
   const people = el('div', { class: 'people', 'aria-label': '導演和組員' });
   const toolbar = el('footer', { class: 'crew-tools' }, micTool, camTool, speakerTool, chatTool);

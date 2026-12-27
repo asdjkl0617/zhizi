@@ -27,6 +27,7 @@
     "js/views/monitor.js",
     "js/views/online.js",
     "js/views/panels.js",
+    "js/views/picker.js",
     "js/views/signal.js",
     "js/views/takes.js"
   ]

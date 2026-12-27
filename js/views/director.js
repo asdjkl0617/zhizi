@@ -8,10 +8,10 @@
 // 開錄時導演的麥克風自動關閉；可以看演員互傳的訊息、清空訊息。
 
 import { ROLE, REC_ACK, streamIdOf } from '../config.js';
-import { buildLinks, makeDirectorCommand } from '../links.js';
+import { buildLinks, makeDirectorCommand, JOIN } from '../links.js';
 import { createNet } from '../net.js';
 import { formatElapsed, formatBytes } from '../recorder.js';
-import { el, mount, toast, clock, copyText, cleanText, cleanNumber, randomId, storage, shareLink, shareToast } from '../util.js';
+import { el, mount, toast, clock, copyText, cleanText, cleanNumber, randomId, storage, shareLink, shareToast, makeQr } from '../util.js';
 import { createMonitor, describeStatus } from './monitor.js';
 import { SelfMedia, PEER_VIDEO, createRoster, createMediaButtons, broadcastPresence, iconSpeaker, iconChat, svgIcon } from '../meet.js';
 import { ChatBook } from '../chat.js';
@@ -552,7 +552,7 @@ export function renderDirector(app, params) {
       if (r?.err) alerts.push(r.err);
       if (r?.bg) alerts.push('畫面切到背景了');
       if (silentOf[sidOf[role]]) alerts.push(`${silentOf[sidOf[role]]} 秒沒有回報，可能斷線了${recording ? '，斷線前正在錄影' : ''}`);
-      if (r?.dup) alerts.push('這位演員的連結在兩台裝置或分頁開著，請關掉多的那個');
+      if (r?.dup) alerts.push('有兩台裝置或分頁都選了這位演員，請關掉多的那個');
       mon.setAlert(alerts.join('。'));
     }
     if (roll) {
@@ -681,21 +681,19 @@ function buildLinksSheet(params) {
       return;
     }
     const links = buildLinks(session);
-    const rows = [
-      [params.nameA, links[ROLE.A]],
-      [params.nameB, links[ROLE.B]],
-      ['組員', links[ROLE.CREW]],
-    ];
+    const link = links[JOIN];
+    const share = el('button', { type: 'button', class: 'btn small primary' }, '分享');
+    share.addEventListener('click', async () => shareToast(await shareLink({ title: '智子連結', url: link }), '共用'));
+    const copy = el('button', { type: 'button', class: 'btn small' }, '複製');
+    copy.addEventListener('click', async () => toast((await copyText(link)) ? '已複製連結' : '複製失敗'));
+    const svg = makeQr(link);
+    const qr = el('div', { class: 'qr', hidden: !svg });
+    if (svg) qr.innerHTML = svg; // 本機的 QR 元件自己畫的圖，不含外來文字
     sheet.append(
       el('h2', {}, '邀請連結'),
-      ...rows.map(([who, link]) => {
-        const share = el('button', { type: 'button', class: 'btn small primary' }, '分享');
-        share.addEventListener('click', async () => shareToast(await shareLink({ title: `${who}的智子連結`, url: link }), who));
-        const b = el('button', { type: 'button', class: 'btn small' }, '複製');
-        b.addEventListener('click', async () => toast((await copyText(link)) ? `已複製「${who}」的連結` : '複製失敗'));
-        return el('div', { class: 'sheet-row' }, el('span', {}, who), el('div', { class: 'sheet-actions' }, share, b));
-      }),
-      el('p', { class: 'note' }, '每人只要打開一次，那台就會記住這一間。'),
+      el('p', { class: 'note' }, '演員和組員都用這一條，打開後選自己的身分。換了新的裝置，掃這個就好。'),
+      qr,
+      el('div', { class: 'sheet-actions' }, share, copy),
       el('a', { class: 'btn small ghost', href: '#/' }, '回到首頁'),
     );
   })();

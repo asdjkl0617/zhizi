@@ -1,43 +1,25 @@
 // 智子：首頁
 //
 // 整個拍攝期間用同一間房間：有房間時首頁就是那一間，不會每次都要你建立新的。
-// 演員和組員平常不會看到首頁，打開智子就直接進房間；只有按「換身分」才會來這裡。
+// 平常打開智子會先到「選身分」（picker.js）；這一頁是導演管理房間、分享連結用的。
 
 import { ROLE, APP } from '../config.js';
-import { createSession, listSessions, getSession, deleteSession, buildLinks, currentSession, recallMe, forgetMe } from '../links.js';
-import { el, mount, toast, copyText, shareLink, shareToast } from '../util.js';
+import { createSession, listSessions, getSession, deleteSession, buildLinks, currentSession, JOIN } from '../links.js';
+import { el, mount, toast, copyText, shareLink, shareToast, makeQr } from '../util.js';
 
 export function renderHome(app, { sessionId, create = false } = {}) {
   document.body.dataset.theme = 'sophon';
   document.title = '智子';
   const session = create ? null : getSession(sessionId) || currentSession();
-  const me = recallMe();
-  const guest = me && me.view !== ROLE.DIRECTOR ? me : null; // 這台是演員或組員
   mount(app, el('div', { class: 'home' },
     el('header', { class: 'home-head' },
       el('div', { class: 'mark', 'aria-hidden': 'true' }, el('span', { class: 'mark-dot' })),
       el('h1', {}, '智子'),
     ),
-    guest && !create ? guestPanel(guest) : null,
-    session ? sessionPanel(session) : create || !guest ? createPanel() : null,
+    session ? sessionPanel(session) : createPanel(),
     sessionList(session?.id),
     el('p', { class: 'version note' }, `智子 ${APP.version}`),
   ));
-}
-
-/** 演員、組員的裝置：回到自己的房間 */
-function guestPanel({ hash, view, params }) {
-  const who = view === ROLE.A ? params.nameA : view === ROLE.B ? params.nameB : '組員';
-  const forget = el('button', { type: 'button', class: 'btn ghost' }, '這台不是我');
-  forget.addEventListener('click', () => {
-    forgetMe();
-    toast('已清除。請打開導演給你的連結，這台就會記住新的身分', { ms: 6000 });
-    renderHome(document.getElementById('app'));
-  });
-  return el('section', { class: 'panel' },
-    el('h2', {}, `${params.name || '拍攝房間'}，${who}`),
-    el('div', { class: 'guest-actions' }, el('a', { class: 'btn primary', href: hash }, '進入房間'), forget),
-  );
 }
 
 /** 建立新拍攝房間的表單 */
@@ -73,7 +55,7 @@ function createPanel() {
   return el('section', { class: 'panel create' },
     el('h2', {}, '新的拍攝房間'),
     el('p', { class: 'note' }, listSessions().length
-      ? '建立新的之後，演員和組員都要重新拿一次連結。沒有必要的話，繼續用原本那一間就好。'
+      ? '建立新的之後，大家都要重新拿一次連結。沒有必要的話，繼續用原本那一間就好。'
       : '只有導演需要建立，整個拍攝期間建立一次就好。演員和組員請打開導演給你的連結。'),
     el('label', { class: 'field', for: 'f-name' }, el('span', {}, '房間名稱'), nameInput),
     el('div', { class: 'field-row' },
@@ -84,14 +66,12 @@ function createPanel() {
   );
 }
 
-/** 拍攝房間建好之後：四條連結 */
+/** 拍攝房間建好之後：大家共用一條，導演自己一條 */
 function sessionPanel(session) {
   const links = buildLinks(session);
   const rows = [
-    { role: ROLE.A, title: session.nameA, note: '戶外手機，用手機開', link: links[ROLE.A] },
-    { role: ROLE.B, title: session.nameB, note: '房間的 Mac，用 Chrome 開', link: links[ROLE.B] },
-    { role: ROLE.CREW, title: '組員', note: '四位組員共用這一條，只能看', link: links[ROLE.CREW] },
-    { role: ROLE.DIRECTOR, title: '導演', note: '只給自己，含有開錄的權限', link: links[ROLE.DIRECTOR] },
+    { role: JOIN, title: '所有人共用', note: `${session.nameA}、${session.nameB}和組員都用這一條，打開後選自己的身分`, link: links[JOIN] },
+    { role: ROLE.DIRECTOR, title: '導演', note: '只給自己，含有開錄的權限。換裝置當導演時，用那台掃 QR Code', link: links[ROLE.DIRECTOR] },
   ];
   return el('section', { class: 'panel links' },
     el('div', { class: 'links-head' },
@@ -99,7 +79,7 @@ function sessionPanel(session) {
       el('a', { class: 'btn primary', href: links[ROLE.DIRECTOR] }, '進入導演室'),
     ),
     el('ul', { class: 'link-list' }, rows.map(linkRow)),
-    el('p', { class: 'note' }, '每個人只要打開自己的連結一次，那台就會記住。之後直接打開智子就會回到這一間。'),
+    el('p', { class: 'note' }, '每台只要打開一次，之後直接打開智子就會問「你是誰」，選了就進這一間。'),
     el('a', { class: 'btn ghost', href: '#/new' }, '建立另一個拍攝房間'),
   );
 }
@@ -134,19 +114,6 @@ function linkRow({ role, title, note, link }) {
     el('div', { class: 'link-actions' }, role === ROLE.DIRECTOR ? null : shareButton, copyButton, qrButton),
     qrBox,
   );
-}
-
-/** 用 qrcode-generator 產生 SVG；元件沒載入就回傳 null */
-function makeQr(text) {
-  if (typeof window.qrcode !== 'function') return null;
-  try {
-    const qr = window.qrcode(0, 'M');
-    qr.addData(text);
-    qr.make();
-    return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
-  } catch {
-    return null;
-  }
 }
 
 /** 這台電腦建立過的拍攝房間 */

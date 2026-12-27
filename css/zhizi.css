@@ -825,7 +825,28 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 @media (max-width: 900px) { .director .cue-overlay[data-kind^='blackout'] { padding-top: calc(112px + var(--safe-top)); } }
 
 /* 固定房間：回到自己房間的面板、換身分 */
-.guest-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .links > .note, .create > .note { margin: 0; }
 .switch-id { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; font-size: 14px; color: var(--muted); text-decoration: none; white-space: nowrap; }
 .gate .switch-id { color: var(--sky-muted); margin-top: -8px; }
+
+/* ── 選身分 ── 大家共用一條連結，每次打開先選自己是誰 */
+.picker { max-width: 460px; min-height: 100dvh; margin: 0 auto; padding: calc(36px + var(--safe-top)) 20px calc(28px + var(--safe-bottom)); display: flex; flex-direction: column; gap: 14px; }
+.picker header { display: flex; align-items: center; gap: 14px; }
+.picker h1 { font-size: 22px; font-weight: 500; }
+.picker h2 { margin-top: 20px; font-size: 28px; font-weight: 500; }
+.pick-list { display: flex; flex-direction: column; gap: 10px; }
+.pick { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 76px; padding: 12px 18px; border: 1px solid var(--hair); border-radius: var(--radius); background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
+.pick:hover { background: var(--panel-2); }
+.pick:active { transform: scale(0.99); }
+.pick-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--line); transition: box-shadow .2s; }
+.pick:hover .pick-dot, .pick:focus-visible .pick-dot, .pick[aria-expanded='true'] .pick-dot { box-shadow: 0 0 0 7px var(--panel-2), 0 0 0 8px var(--line); }
+.pick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pick-text strong { font-size: 19px; font-weight: 500; overflow-wrap: anywhere; }
+.pick-text span, .pick-last { font-size: 14px; color: var(--muted); }
+.pick-more { padding: 4px 18px 12px; }
+.pick-more:not(.note) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.pick-more .field input { width: 100%; min-width: 0; }
+.pick-more .btn { white-space: nowrap; min-height: 48px; }
+.pick-more[hidden] { display: none; }
+.picker .switch-id { align-self: flex-start; padding: 0; }
+@media (prefers-reduced-motion: reduce) { .pick-dot { transition: none; } }

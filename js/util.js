@@ -140,3 +140,16 @@ export function isPhone() {
 export function initial(name) {
   return (name || '？').trim().charAt(0) || '？';
 }
+
+/** 用 qrcode-generator 產生 SVG；元件沒載入就回傳 null */
+export function makeQr(text) {
+  if (typeof window.qrcode !== 'function') return null;
+  try {
+    const qr = window.qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  } catch {
+    return null;
+  }
+}

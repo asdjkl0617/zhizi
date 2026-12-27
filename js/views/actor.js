@@ -66,7 +66,7 @@ async function showGate(ctx) {
     errorBox,
     retry,
     join,
-    el('a', { class: 'switch-id', href: '#/' }, '換身分'),
+    el('a', { class: 'switch-id', href: '#/who' }, '換身分'),
   ));
 
   const remembered = storage.get(STORE.devices, {});
@@ -472,7 +472,7 @@ function showCall(ctx, remote) {
   net.addEventListener('conflict', (e) => {
     duplicate = e.detail.active;
     if (duplicate) {
-      banner.textContent = '這條連結在另一台裝置或分頁也開著，請把另一個關掉';
+      banner.textContent = `另一台裝置或分頁也選了「${ctx.me}」，請把其中一個關掉`;
       banner.hidden = false;
     } else {
       banner.hidden = true;
@@ -808,6 +808,7 @@ function showEnded(ctx) {
     el('div', { class: 'gate-who' }, el('span', { class: 'avatar' }, initial(ctx.partner)), el('strong', {}, ctx.partner)),
     again,
     files,
+    el('a', { class: 'switch-id', href: '#/who' }, '換身分'),
     takesPanel.root,
   ));
 }
