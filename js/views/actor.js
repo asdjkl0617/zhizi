@@ -26,7 +26,7 @@ import { createCueOverlay } from './cue.js';
 import { startNetReport } from '../netstat.js';
 import { createMsgMarks } from '../msglog.js';
 import { loadLight, saveLight, sanitizeLight, lightHex, LIGHT_LEVELS, LIGHT_COLORS } from '../light.js';
-import { el, mount, toast, storage, initial, isPhone, cleanText, cleanNumber, randomId } from '../util.js';
+import { el, mount, toast, storage, initial, isPhone, cleanText, cleanNumber, randomId, watchShape } from '../util.js';
 
 export function renderActor(app, params, role) {
   document.body.dataset.theme = 'skytalk';
@@ -58,12 +58,14 @@ async function showGate(ctx) {
   const join = el('button', { type: 'button', class: 'btn star wide' }, '加入通話');
   join.disabled = true;
 
+  const gateFrame = el('div', { class: 'gate-frame', dataset: { device: isPhone() ? 'phone' : 'computer' } }, preview, el('span', { class: 'self-name' }, ctx.me));
+  watchShape(preview, gateFrame, 'shape');
   mount(ctx.app, el('div', { class: 'gate' },
     el('div', { class: 'gate-who' },
       el('span', { class: 'avatar' }, initial(ctx.partner)),
       el('strong', {}, ctx.partner),
     ),
-    el('div', { class: 'gate-frame' }, preview, el('span', { class: 'self-name' }, ctx.me)),
+    gateFrame,
     el('div', { class: 'gate-devices' }, camSelect, micSelect),
     errorBox,
     retry,
@@ -199,8 +201,11 @@ function showCall(ctx, remote) {
   const lightNote = el('p', { hidden: true }, '翻回前鏡頭才會亮');
   const lightPop = el('div', { class: 'light-pop', hidden: true }, lightSeg('l', LIGHT_LEVELS, '補光強度'), lightSeg('c', LIGHT_COLORS, '補光顏色'), lightNote);
 
-  const root = el('div', { class: 'call', dataset: { partner: 'waiting', rec: 'off' } },
+  const root = el('div', { class: 'call', dataset: { partner: 'waiting', rec: 'off', device: isPhone() ? 'phone' : 'computer' } },
     remote, waiting, strip, selfBox, recMark, banner, soundTap, camLost, chat.root, controls, lightPop, takesPanel.root, cue.root, flash);
+  // 電腦上照實際的方向顯示：對方是直的就直的，自己是橫的就橫的（樣式只在電腦生效）
+  watchShape(remote, root, 'remote');
+  watchShape(self, root, 'self');
   mount(ctx.app, root);
 
   // ── 手機鍵盤跳出來時：通話畫面貼齊「鍵盤上方看得到的範圍」 ──

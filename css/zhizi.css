@@ -854,7 +854,7 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 /* ── 螢幕補光 ── 對方的畫面縮小，四周是亮的，用螢幕照亮演員的臉（js/light.js） */
 .call { --lx: 0px; --lt: 0px; --lb: 0px; }
 .call[data-light='1'] { --lx: 18px; --lt: calc(30px + var(--safe-top)); --lb: 48px; }
-.call[data-light='2'] { --lx: 40px; --lt: calc(60px + var(--safe-top)); --lb: 104px; }
+.call[data-light='2'] { --lx: 40px; --lt: calc(60px + var(--safe-top)); --lb: max(104px, calc(84px + var(--safe-bottom))); }
 .call[data-light='3'] { --lx: 40px; --lt: calc(28px + var(--safe-top)); --lb: 56%; }
 .call:not([data-light='0']) { background: var(--fill, #fff); }
 .call:not([data-light='0']) .call-remote { inset: var(--lt) auto auto var(--lx); width: calc(100% - 2 * var(--lx)); height: calc(100% - var(--lt) - var(--lb)); border-radius: 14px; background: var(--sky); }
@@ -875,7 +875,7 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .call[data-light='3'] .float-feed .msg.mine .bubble { background: #3B63B5; }
 @media (min-width: 700px) and (orientation: landscape) {
   .call[data-light='1'] { --lx: 3vw; --lt: 4vh; --lb: 5vh; }
-  .call[data-light='2'] { --lx: 8vw; --lt: 7vh; --lb: 13vh; }
+  .call[data-light='2'] { --lx: 8vw; --lt: 7vh; --lb: max(13vh, 104px); }
   .call[data-light='3'] { --lx: 24vw; --lt: 4vh; --lb: 44%; }
 }
 .light-box { display: grid; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--hair); }
@@ -888,18 +888,42 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .room-code b { font-family: var(--num); font-weight: 600; font-size: 18px; letter-spacing: 0.08em; color: var(--text); }
 
 /* 演員端的補光面板 */
-.call-controls { max-width: 336px; margin: 0 auto; }
-.call.show-controls .float-chat { bottom: 180px; }
-.light-pop { position: absolute; left: 50%; bottom: calc(184px + var(--safe-bottom)); transform: translateX(-50%); z-index: 9; width: min(336px, calc(100% - 24px)); padding: 12px; border-radius: 18px; background: rgba(14, 26, 51, 0.94); display: grid; gap: 10px; }
+/* 控制列一律排成一排。--cs 按鈕大小、--cb 離螢幕底多高（補光時避開框線） */
+.call { --cs: 48px; --cb: calc(28px + var(--safe-bottom)); }
+.call[data-light='1'] { --cb: calc(var(--lb) + 14px); } /* 放在對方的畫面裡，框線上面 */
+.call[data-light='2'] { --cb: calc(14px + var(--safe-bottom)); } /* 放在畫面下方的亮處 */
+.call-controls { bottom: var(--cb); flex-wrap: nowrap; justify-content: space-between; gap: 4px; padding: 0; width: min(100% - 2 * var(--lx) - 20px, 392px); margin: 0 auto; }
+.call[data-light='2'] .call-controls, .call[data-light='3'] .call-controls { width: min(100% - 24px, 392px); }
+.call-controls .ctl { flex: 0 1 var(--cs); width: var(--cs); height: auto; aspect-ratio: 1; }
+.call-controls .ctl.end { margin-left: 6px; }
+.call:not([data-light='0']) .call-controls { z-index: 9; } /* 蓋過紅框，圖示不會被切到 */
+.call.show-controls .float-chat { bottom: calc(var(--cs) + 28px); }
+.call[data-light='1'].show-controls .float-chat { bottom: calc(var(--cs) + 12px); }
+.call[data-light='2'].show-controls .float-chat { bottom: 0; }
+.light-pop { position: absolute; left: 50%; bottom: calc(var(--cb) + var(--cs) + 18px); transform: translateX(-50%); z-index: 9; width: min(336px, calc(100% - 24px)); padding: 12px; border-radius: 18px; background: rgba(14, 26, 51, 0.94); display: grid; gap: 10px; }
 .light-pop p { margin: 0; font-size: 14px; color: var(--sky-muted); text-align: center; }
 .light-seg { display: flex; gap: 6px; }
 .light-seg button { flex: 1; min-height: 48px; border: 0; border-radius: 12px; background: rgba(230, 236, 247, 0.1); color: var(--sky-text); font: inherit; font-size: 16px; cursor: pointer; }
 .light-seg button[aria-checked='true'] { background: var(--star); color: var(--on-star); font-weight: 500; }
 .light-seg button:disabled { opacity: 0.4; cursor: default; }
 @media (min-width: 700px) {
-  .call-controls { max-width: none; }
-  .call.show-controls .float-chat { bottom: 104px; }
-  .light-pop { bottom: calc(108px + var(--safe-bottom)); }
+  .call { --cs: 64px; }
+  .call-controls, .call[data-light='2'] .call-controls, .call[data-light='3'] .call-controls { width: 100%; justify-content: center; gap: 14px; }
+}
+
+/* ── 電腦：直的橫的照實顯示 ── 慧琪拿手機是直的、小青用電腦是橫的，兩個人看到的都是完整畫面 */
+.gate-frame[data-device='computer'][data-shape='landscape'] { width: min(80vw, 420px); aspect-ratio: 16 / 9; }
+.call[data-device='computer'][data-remote='portrait'] .call-remote { object-fit: contain; }
+.call[data-device='computer'][data-self='landscape'] .call-self { width: min(24vw, 300px); max-width: none; aspect-ratio: 16 / 9; }
+.call[data-device='computer'][data-self='portrait'] .call-self { width: min(14vw, 150px); aspect-ratio: 9 / 16; }
+.call[data-device='computer'][data-light='3'][data-remote='landscape'] .call-self { width: 200px; }
+@media (min-width: 700px) and (orientation: landscape) {
+  /* 訊息留在左邊的空位，不蓋到對方 */
+  .call[data-device='computer'][data-remote='portrait'] .float-chat { width: max(300px, calc((100vw - (100vh - var(--lt) - var(--lb)) * 0.5625) / 2 - 14px)); padding-right: 0; }
+  .call[data-device='computer'][data-remote='portrait']:not([data-light='3']) .float-feed .msg:not(.mine) .bubble { background: #2A3B61; }
+  /* 補光「強」：對方是直的時，兩側就夠亮了，畫面留到最高，自己和訊息放兩側 */
+  .call[data-device='computer'][data-light='3'][data-remote='portrait'] { --lt: 4vh; --lb: max(13vh, 104px); --lx: calc((100vw - (96vh - max(13vh, 104px)) * 0.5625) / 2); --cb: 14px; }
+  .call[data-device='computer'][data-light='3'][data-remote='portrait'] .call-self { top: var(--lt); right: 24px; }
 }
 
 /* 演員端的口令：跟著看得到的範圍走，鍵盤打開時也不會跑到螢幕外；底色壓深，補光開著也看得清楚 */

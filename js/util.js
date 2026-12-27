@@ -136,6 +136,20 @@ export function isPhone() {
   return /iPhone|iPod|Android.+Mobile/i.test(navigator.userAgent);
 }
 
+/**
+ * 影片是直的還是橫的，寫到 target 的 data-<key>（portrait／landscape），畫面方向改變時跟著更新。
+ * 電腦的版面靠它決定比例，不把直的切成橫的。
+ */
+export function watchShape(video, target, key) {
+  const update = () => {
+    const { videoWidth: w, videoHeight: h } = video;
+    if (w && h) target.dataset[key] = h > w ? 'portrait' : 'landscape';
+  };
+  video.addEventListener('loadedmetadata', update);
+  video.addEventListener('resize', update);
+  update();
+}
+
 /** 取得文字的第一個字（頭像用） */
 export function initial(name) {
   return (name || '？').trim().charAt(0) || '？';
