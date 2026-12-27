@@ -1,6 +1,7 @@
 // 智子：相機與麥克風
 
 import { CAPTURE } from './config.js';
+import { isPhone } from './util.js';
 
 /**
  * 開啟相機與麥克風。
@@ -11,14 +12,23 @@ export async function openCamera({ videoDeviceId, audioDeviceId, facingMode = 'u
     throw Object.assign(new Error('insecure'), { name: 'InsecureContext' });
   }
   const audio = audioConstraints(audioDeviceId, settings);
+  return openWith(videoAttempts({ videoDeviceId, facingMode, settings }), { audio });
+}
+
+/** 照順序試，第一個開得起來的就用 */
+async function openWith(attempts, extra = {}) {
   let lastError = null;
-  for (const video of videoAttempts({ videoDeviceId, facingMode, settings })) {
+  let noExactFacing = false;
+  for (const video of attempts) {
+    if (noExactFacing && video.facingMode?.exact) continue;
     try {
-      return await navigator.mediaDevices.getUserMedia({ video, audio });
+      return await landscapeOnMac(await navigator.mediaDevices.getUserMedia({ video, ...extra }));
     } catch (err) {
       lastError = err;
       // 權限被拒或找不到裝置時，放寬規格也沒用，直接丟出
       if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(err.name)) break;
+      // 這台不認「一定要這顆鏡頭」：不要一輪一輪試，相機關著的時間越短越好
+      if (err.constraint === 'facingMode') noExactFacing = true;
     }
   }
   throw lastError;
@@ -26,16 +36,26 @@ export async function openCamera({ videoDeviceId, audioDeviceId, facingMode = 'u
 
 /** 只重開相機（換鏡頭、換設定、從背景回來）；一樣照順序放寬規格 */
 export async function openVideo({ videoDeviceId, facingMode = null, settings = null } = {}) {
-  let lastError = null;
-  for (const video of videoAttempts({ videoDeviceId, facingMode, settings })) {
+  return openWith(videoAttempts({ videoDeviceId, facingMode, settings }));
+}
+
+/**
+ * 電腦的鏡頭一定要是橫的。
+ * MacBook 的鏡頭除了 1920×1080，還提供 1080×1920、1552×1552 這些格式；要求 4K 時，Chrome 把寬和高分開算分數，
+ * 直式的分數反而比較好，12/15、12/27 兩次實拍都錄成直的。videoAttempts 已經要求 16:9，這裡是最後一道確認。
+ */
+async function landscapeOnMac(stream) {
+  const track = stream.getVideoTracks()[0];
+  const s = track?.getSettings?.() || {};
+  if (isPhone() || !s.width || !s.height || s.width > s.height) return stream;
+  for (const [width, height] of [[1920, 1080], [1280, 720]]) {
     try {
-      return await navigator.mediaDevices.getUserMedia({ video });
-    } catch (err) {
-      lastError = err;
-      if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(err.name)) break;
-    }
+      await track.applyConstraints({ width: { exact: width }, height: { exact: height }, frameRate: s.frameRate ? { ideal: s.frameRate } : undefined });
+      const now = track.getSettings();
+      if (now.width > now.height) return stream;
+    } catch { /* 試下一個 */ }
   }
-  throw lastError;
+  return stream;
 }
 
 /** 解析度設定 → 要求的寬高（一律用橫的寫法，直拿的手機瀏覽器會自己轉；iOS 26 前鏡頭也要這樣要求） */
@@ -55,16 +75,20 @@ const RES_SIZE = {
  * 4. 什麼都不要求
  */
 export function videoAttempts({ videoDeviceId, facingMode = null, settings = null }) {
-  const base = facingMode || !videoDeviceId ? { facingMode: facingMode || 'user' } : { deviceId: { exact: videoDeviceId } };
+  const byFacing = facingMode || !videoDeviceId;
+  const base = byFacing ? { facingMode: facingMode || 'user' } : { deviceId: { exact: videoDeviceId } };
   const size = RES_SIZE[settings?.res] || (settings ? RES_SIZE[1080] : { width: CAPTURE.width, height: CAPTURE.height });
   const fps = settings ? Number(settings.fps) : CAPTURE.frameRate;
   const dims = { width: { ideal: size.width }, height: { ideal: size.height } };
-  return [
-    { ...base, ...dims, frameRate: { exact: fps } },
-    { ...base, ...dims, frameRate: { ideal: fps } },
-    { ...base, ...dims },
-    base,
+  if (!isPhone()) dims.aspectRatio = { ideal: 16 / 9 }; // 電腦：不要挑到直式或方形的格式
+  const list = (b) => [
+    { ...b, ...dims, frameRate: { exact: fps } },
+    { ...b, ...dims, frameRate: { ideal: fps } },
+    { ...b, ...dims },
+    b,
   ];
+  // 手機換鏡頭：指定的那一顆一定要是它，不能默默給另一顆；真的都不行才放寬
+  return facingMode && isPhone() ? [...list({ facingMode: { exact: facingMode } }), ...list(base)] : list(base);
 }
 
 /** 相機能做到的最高規格（給導演看；瀏覽器不支援就回傳 null） */

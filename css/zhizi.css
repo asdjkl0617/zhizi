@@ -901,3 +901,22 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
   .call.show-controls .float-chat { bottom: 104px; }
   .light-pop { bottom: calc(108px + var(--safe-bottom)); }
 }
+
+/* 演員端的口令：跟著看得到的範圍走，鍵盤打開時也不會跑到螢幕外；底色壓深，補光開著也看得清楚 */
+.call .cue-overlay { position: absolute; background: rgba(8, 12, 18, 0.74); }
+.call .cue-overlay .cue-word { font-size: min(40vw, calc(var(--call-h, 100vh) * 0.42)); }
+.call .cue-overlay[data-kind='action'] .cue-word { font-size: min(21vw, calc(var(--call-h, 100vh) * 0.26)); }
+.call .cue-overlay[data-kind='cut'] .cue-word { font-size: min(30vw, calc(var(--call-h, 100vh) * 0.34)); }
+@media (min-width: 700px) {
+  /* 電腦開著聊天室：輸入框上方也有一份，眼睛不用離開 */
+  .float-chat.open[data-cue] { z-index: 36; }
+  .float-chat.open[data-cue]::before { content: attr(data-cue); align-self: flex-start; padding: 6px 26px; border-radius: 14px; background: var(--star); color: var(--on-star); font-family: var(--num); font-weight: 600; font-size: 64px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+}
+
+/* 素材：同一鏡的好幾段放在一起 */
+.take-group { display: grid; gap: 8px; padding: 18px 0 10px; border-top: 1px solid rgba(230, 236, 247, 0.12); }
+.take-group strong { font-weight: 500; font-size: 18px; }
+.take-group span { font-size: 14px; color: var(--sky-muted); }
+.take-group .btn { min-height: 52px; }
+.take-row.grouped { border-top: 0; margin-left: 4px; padding: 10px 0 10px 14px; border-left: 2px solid rgba(230, 236, 247, 0.18); }
+.take-meta .take-part { color: var(--star); font-size: 15px; }

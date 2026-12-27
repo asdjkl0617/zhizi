@@ -368,6 +368,32 @@ export class Net extends BaseNet {
     return out;
   }
 
+  /**
+   * 送給別人看的畫面，最長邊不超過 maxEdge。
+   * 每多一個人看就要多壓縮一次；用 4K 或 1080p 原尺寸壓好幾份，會跟錄影搶效能（12/27 Mac 掉到每秒 3 格）。
+   * 只影響通話和監看，錄影檔是直接錄相機，不受影響。回傳停止用的函式。
+   */
+  limitSend(maxEdge) {
+    const tune = async () => {
+      for (const pc of this.peerConnections()) {
+        for (const sender of pc.getSenders?.() || []) {
+          if (sender.track?.kind !== 'video') continue;
+          try {
+            const s = sender.track.getSettings();
+            const scale = Math.max(1, Math.max(s.width || 0, s.height || 0) / maxEdge);
+            const p = sender.getParameters();
+            const enc = p.encodings?.[0];
+            if (!enc || Math.abs((enc.scaleResolutionDownBy || 1) - scale) < 0.01) continue;
+            enc.scaleResolutionDownBy = scale;
+            await sender.setParameters(p);
+          } catch { /* 這一輪沒成功，下一輪再調 */ }
+        }
+      }
+    };
+    const timer = setInterval(tune, 2000);
+    return () => clearInterval(timer);
+  }
+
   /** 換掉正在發布的影像或聲音軌（開關鏡頭、換相機用，不用重新連線） */
   async replaceTrack(oldTrack, newTrack) {
     await this.vdo.replaceTrack(oldTrack, newTrack);
@@ -501,6 +527,7 @@ export class MockNet extends BaseNet {
   }
 
   peerConnections() { return []; }
+  limitSend() { return () => {}; }
   async publish() { /* 模擬模式不送出 */ }
   async replaceTrack() { /* 模擬模式不送出 */ }
 

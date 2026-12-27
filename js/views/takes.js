@@ -4,7 +4,7 @@
 // 電腦：直接下載到「下載」資料夾。
 
 import { listTakes, getChunks, deleteTake } from '../store.js';
-import { formatElapsed, formatBytes } from '../recorder.js';
+import { formatElapsed, formatBytes, facingText } from '../recorder.js';
 import { el, toast, isPhone } from '../util.js';
 
 // 本機儲存寫不進去時，記憶體裡的備援片段：takeId → Blob[]
@@ -76,10 +76,49 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
       list.replaceChildren(el('li', { class: 'takes-empty' }, '還沒有錄好的鏡頭'));
       return;
     }
-    list.replaceChildren(...takes.map(row));
+    // 換過鏡頭的一鏡有好幾個檔案：放在一起，可以一次全部存
+    const groups = new Map();
+    for (const t of takes) groups.set(t.ref || t.id, [...(groups.get(t.ref || t.id) || []), t]);
+    list.replaceChildren(...[...groups.values()].flatMap((g) => {
+      if (g.length < 2) return g.map((t) => row(t));
+      g.sort((x, y) => (x.kind === 'audio') - (y.kind === 'audio') || (x.part || 1) - (y.part || 1));
+      return [groupHead(g), ...g.map((t) => row(t, true))];
+    }));
   }
 
-  function row(take) {
+  /** 一鏡好幾個檔案的標題列 */
+  function groupHead(g) {
+    const videos = g.filter((t) => t.kind !== 'audio');
+    const ready = videos.every((t) => t.status !== 'recording');
+    const label = isPhone() ? `${videos.length} 段一起存到相簿` : `${videos.length} 段一起下載`;
+    const all = el('button', { type: 'button', class: 'btn star', disabled: !ready }, label);
+    all.addEventListener('click', async () => {
+      all.disabled = true;
+      all.textContent = '準備中…';
+      try {
+        const files = await Promise.all(videos.map(buildFile));
+        if (isPhone() && navigator.canShare?.({ files })) {
+          await navigator.share({ files });
+          toast(`已交給系統存檔，請確認相簿裡有 ${files.length} 段`);
+        } else {
+          for (const t of videos) await saveTake(t, { preferShare: false });
+          toast('已開始下載');
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') toast(`沒辦法一次存全部：${err.message}。請用下面的按鈕一段一段存`, { tone: 'error', ms: 7000 });
+      } finally {
+        all.disabled = false;
+        all.textContent = label;
+      }
+    });
+    return el('li', { class: 'take-group' },
+      el('strong', {}, `場 ${g[0].scene}　鏡 ${g[0].takeNo}`),
+      el('span', {}, `錄影中換過鏡頭，分成 ${videos.length} 段，每一段都要存`),
+      all,
+    );
+  }
+
+  function row(take, grouped = false) {
     const dur = take.stoppedAt ? take.stoppedAt - take.startedAt : 0;
     const statusText = take.status === 'recording' ? '錄影中' : take.status === 'interrupted' ? '中斷（已存的部分可以存檔）' : '';
     // 手機兩種存法：分享選單（存到相簿）和下載到「檔案」App。很大的檔案分享選單可能失敗，就改用下載
@@ -125,8 +164,10 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
         toast(`刪除失敗：${err.message}`, { tone: 'error' });
       }
     });
-    return el('li', { class: `take-row status-${take.status}` },
+    const lens = facingText(take.facing);
+    return el('li', { class: `take-row status-${take.status}${grouped ? ' grouped' : ''}` },
       el('div', { class: 'take-meta' },
+        grouped && !audio ? el('span', { class: 'take-part' }, `第 ${take.part || 1} 段${lens ? `，${lens}` : ''}`) : null,
         el('strong', {}, take.name),
         el('span', {}, [formatElapsed(dur), formatBytes(take.bytes), statusText].filter(Boolean).join('，')),
         audio ? el('span', {}, '整鏡沒斷的聲音，換鏡頭的檔案用它對齊') : null,

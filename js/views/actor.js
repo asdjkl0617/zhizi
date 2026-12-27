@@ -152,7 +152,8 @@ function showCall(ctx, remote) {
   // 同步標記：整個畫面閃白（照亮演員的臉，給 GoPro 對時）
   const flash = el('div', { class: 'sync-flash', 'aria-hidden': 'true' });
   // 導演的無聲口令：3、2、1、ACTION 和 CUT
-  const cue = createCueOverlay();
+  // 開著聊天室時，數字也寫在輸入框上方：眼睛看著聊天室也看得到
+  const cue = createCueOverlay({ onWord: (text) => { if (text) chat.root.dataset.cue = text; else delete chat.root.dataset.cue; } });
   // 導演、組員的小畫面（錄影時隱藏）
   const strip = el('div', { class: 'call-strip', 'aria-label': '導演和組員' });
 
@@ -422,6 +423,8 @@ function showCall(ctx, remote) {
 
   async function startRecording(meta) {
     if (recorder.state === 'recording' && recorder.take?.ref === meta.id) return; // 重送的指令
+    if (swapping) await swapQueue; // 相機正在重開（換鏡頭、套用設定）：等它好了再錄，不要直接失敗
+    if (recorder.state === 'recording' && recorder.take?.ref === meta.id) return; // 等的時候，重送的指令已經開錄了
     if (recorder.state === 'recording') await recorder.stop();
     if (recorder.state !== 'idle') return;
     recError = '';
@@ -655,6 +658,7 @@ function showCall(ctx, remote) {
       dup: duplicate, // 同一條連結在兩台開著
     });
   }
+  ctx.cleanup.push(net.limitSend(1280)); // 通話只送 720p 等級，把電腦和手機的力氣留給錄影
   ctx.cleanup.push(startNetReport(net, { heavy: true })); // 讓導演知道這台的網路狀況
   const statusTimer = setInterval(sendStatus, STATUS_INTERVAL_MS);
   ctx.cleanup.push(() => clearInterval(statusTimer));
@@ -708,8 +712,16 @@ function showCall(ctx, remote) {
     if (flipping) return;
     flipping = true;
     facing = facing === 'user' ? 'environment' : 'user';
-    const ok = await swapVideo({ facingMode: facing });
-    if (!ok) facing = facing === 'user' ? 'environment' : 'user'; // 換失敗：還是原本那顆
+    let ok = await swapVideo({ facingMode: facing });
+    const got = ctx.stream?.getVideoTracks()[0]?.getSettings?.().facingMode;
+    if (ok && got && got !== facing) ok = false; // 瀏覽器給了另一顆
+    if (!ok) {
+      // 換失敗：iPhone 這時已經把原本那顆關掉了，要重新打開，錄影才接得下去
+      const target = facing === 'user' ? '前鏡頭' : '後鏡頭';
+      facing = facing === 'user' ? 'environment' : 'user';
+      if (got !== facing || ctx.stream?.getVideoTracks()[0]?.readyState !== 'live') await swapVideo({ facingMode: facing });
+      toast(`沒有切到${target}，請再按一次換鏡頭`, { tone: 'error', ms: 5000 });
+    }
     self.classList.toggle('mirror', facing === 'user');
     applyLight();
     flipping = false;

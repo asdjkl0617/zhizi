@@ -20,7 +20,7 @@ const BLACKOUT = [[0, '準備停電', 'ready'], [2000, '3', 'count'], [3000, '2'
 export const BLACKOUT_AT_MS = 5000;
 const BLACKOUT_END_MS = 6800;
 
-export function createCueOverlay() {
+export function createCueOverlay({ onWord } = {}) {
   const word = el('span', { class: 'cue-word' });
   const root = el('div', { class: 'cue-overlay', hidden: true, role: 'status', 'aria-live': 'assertive' }, word);
   let timers = [];
@@ -30,12 +30,13 @@ export function createCueOverlay() {
     root.hidden = false;
     root.dataset.kind = kind;
     word.textContent = text;
+    onWord?.(text);
     // 每換一個字重新播一次放大動畫
     word.classList.remove('pop');
     void word.offsetWidth;
     word.classList.add('pop');
   };
-  const hide = () => { root.hidden = true; root.dataset.kind = ''; };
+  const hide = () => { root.hidden = true; root.dataset.kind = ''; onWord?.(''); };
 
   return {
     root,

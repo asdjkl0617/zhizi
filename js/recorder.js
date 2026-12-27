@@ -25,8 +25,12 @@
 
 import { RECORD } from './config.js';
 import { putTake, addChunk, deleteTake } from './store.js';
+import { isPhone } from './util.js';
 
 const AUDIO_MIMES = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+
+/** 前鏡頭、後鏡頭；電腦或不知道時是空字串 */
+export const facingText = (f) => (f === 'environment' ? '後鏡頭' : f === 'user' && isPhone() ? '前鏡頭' : '');
 
 export class Recorder extends EventTarget {
   constructor(options = {}) {
@@ -198,6 +202,10 @@ export class Recorder extends EventTarget {
       setTimeout(resolve, 1000);
     });
     mr.start(this.opt.sliceMs);
+    // 第一段資料早該到了還是空的：代表這一段其實沒錄到，馬上讓導演知道，不要等拍完才發現
+    setTimeout(() => {
+      if (this.part?.mr === mr && this.state === 'recording' && !take.bytes) this.emit('error', { message: `第 ${partNo} 段${facingText(take.facing)}沒有錄到畫面，請停錄重來` });
+    }, this.opt.sliceMs + 4000);
     await started;
   }
 
@@ -332,7 +340,9 @@ export class Recorder extends EventTarget {
       this.session.partNo += 1;
       const n = this.session.partNo;
       const { meta } = this.session;
-      await this.#startPart(videoTrack, n, { id: `${meta.ref}p${n}`, name: `${meta.baseName}_${n}` });
+      // 檔名寫上是哪一顆鏡頭，存檔和剪接時一眼就分得出來
+      const lens = facingText(videoTrack.getSettings?.().facingMode);
+      await this.#startPart(videoTrack, n, { id: `${meta.ref}p${n}`, name: `${meta.baseName}_${n}${lens ? `_${lens}` : ''}` });
       this.emit('state', { state: this.state, take: this.take });
       return true;
     } catch (err) {
