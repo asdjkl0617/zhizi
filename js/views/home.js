@@ -1,21 +1,43 @@
-// 智子：首頁（導演建立拍攝房間、拿邀請連結）
+// 智子：首頁
+//
+// 整個拍攝期間用同一間房間：有房間時首頁就是那一間，不會每次都要你建立新的。
+// 演員和組員平常不會看到首頁，打開智子就直接進房間；只有按「換身分」才會來這裡。
 
 import { ROLE, APP } from '../config.js';
-import { createSession, listSessions, getSession, deleteSession, buildLinks } from '../links.js';
+import { createSession, listSessions, getSession, deleteSession, buildLinks, currentSession, recallMe, forgetMe } from '../links.js';
 import { el, mount, toast, copyText, shareLink, shareToast } from '../util.js';
 
-export function renderHome(app, { sessionId } = {}) {
+export function renderHome(app, { sessionId, create = false } = {}) {
   document.body.dataset.theme = 'sophon';
-  const session = sessionId ? getSession(sessionId) : null;
+  document.title = '智子';
+  const session = create ? null : getSession(sessionId) || currentSession();
+  const me = recallMe();
+  const guest = me && me.view !== ROLE.DIRECTOR ? me : null; // 這台是演員或組員
   mount(app, el('div', { class: 'home' },
     el('header', { class: 'home-head' },
       el('div', { class: 'mark', 'aria-hidden': 'true' }, el('span', { class: 'mark-dot' })),
       el('h1', {}, '智子'),
     ),
-    session ? sessionPanel(session) : createPanel(),
+    guest && !create ? guestPanel(guest) : null,
+    session ? sessionPanel(session) : create || !guest ? createPanel() : null,
     sessionList(session?.id),
     el('p', { class: 'version note' }, `智子 ${APP.version}`),
   ));
+}
+
+/** 演員、組員的裝置：回到自己的房間 */
+function guestPanel({ hash, view, params }) {
+  const who = view === ROLE.A ? params.nameA : view === ROLE.B ? params.nameB : '組員';
+  const forget = el('button', { type: 'button', class: 'btn ghost' }, '這台不是我');
+  forget.addEventListener('click', () => {
+    forgetMe();
+    toast('已清除。請打開導演給你的連結，這台就會記住新的身分', { ms: 6000 });
+    renderHome(document.getElementById('app'));
+  });
+  return el('section', { class: 'panel' },
+    el('h2', {}, `${params.name || '拍攝房間'}，${who}`),
+    el('div', { class: 'guest-actions' }, el('a', { class: 'btn primary', href: hash }, '進入房間'), forget),
+  );
 }
 
 /** 建立新拍攝房間的表單 */
@@ -50,6 +72,9 @@ function createPanel() {
 
   return el('section', { class: 'panel create' },
     el('h2', {}, '新的拍攝房間'),
+    el('p', { class: 'note' }, listSessions().length
+      ? '建立新的之後，演員和組員都要重新拿一次連結。沒有必要的話，繼續用原本那一間就好。'
+      : '只有導演需要建立，整個拍攝期間建立一次就好。演員和組員請打開導演給你的連結。'),
     el('label', { class: 'field', for: 'f-name' }, el('span', {}, '房間名稱'), nameInput),
     el('div', { class: 'field-row' },
       el('label', { class: 'field', for: 'f-a' }, el('span', {}, '戶外演員（手機）'), aInput),
@@ -74,7 +99,8 @@ function sessionPanel(session) {
       el('a', { class: 'btn primary', href: links[ROLE.DIRECTOR] }, '進入導演室'),
     ),
     el('ul', { class: 'link-list' }, rows.map(linkRow)),
-    el('a', { class: 'btn ghost', href: '#/' }, '建立另一個拍攝房間'),
+    el('p', { class: 'note' }, '每個人只要打開自己的連結一次，那台就會記住。之後直接打開智子就會回到這一間。'),
+    el('a', { class: 'btn ghost', href: '#/new' }, '建立另一個拍攝房間'),
   );
 }
 
@@ -125,15 +151,15 @@ function makeQr(text) {
 
 /** 這台電腦建立過的拍攝房間 */
 function sessionList(currentId) {
-  const list = listSessions();
+  const list = listSessions().filter((s) => s.id !== currentId);
   if (!list.length) return null;
   return el('section', { class: 'panel history' },
-    el('h2', {}, '這台電腦建立過的拍攝房間'),
-    el('ul', { class: 'session-list' }, list.map((s) => sessionRow(s, s.id === currentId))),
+    el('h2', {}, '其他拍攝房間'),
+    el('ul', { class: 'session-list' }, list.map(sessionRow)),
   );
 }
 
-function sessionRow(s, current) {
+function sessionRow(s) {
   const date = new Date(s.created);
   const when = `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
   const del = el('button', { type: 'button', class: 'btn small ghost danger-text' }, '刪除');
@@ -149,10 +175,9 @@ function sessionRow(s, current) {
     clearTimeout(timer);
     deleteSession(s.id);
     toast('拍攝房間已刪除');
-    if (current) location.hash = '#/';
-    else renderHome(document.getElementById('app'), { sessionId: new URLSearchParams(location.hash.split('?')[1] || '').get('s') });
+    renderHome(document.getElementById('app'), { sessionId: new URLSearchParams(location.hash.split('?')[1] || '').get('s') });
   });
-  return el('li', { class: `session-row${current ? ' current' : ''}` },
+  return el('li', { class: 'session-row' },
     el('a', { href: `#/?s=${s.id}` }, el('strong', {}, s.name), el('span', { class: 'note' }, `${s.nameA} 和 ${s.nameB}，${when} 建立`)),
     del,
   );

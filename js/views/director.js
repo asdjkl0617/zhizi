@@ -695,6 +695,8 @@ function buildLinksSheet(params) {
         b.addEventListener('click', async () => toast((await copyText(link)) ? `已複製「${who}」的連結` : '複製失敗'));
         return el('div', { class: 'sheet-row' }, el('span', {}, who), el('div', { class: 'sheet-actions' }, share, b));
       }),
+      el('p', { class: 'note' }, '每人只要打開一次，那台就會記住這一間。'),
+      el('a', { class: 'btn small ghost', href: '#/' }, '回到首頁'),
     );
   })();
   return sheet;

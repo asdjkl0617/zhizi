@@ -35,7 +35,8 @@ export function renderActor(app, params, role) {
   // 錄影設定：導演推送過的會存在這台裝置，重新整理後沿用
   const ctx = { app, params, role, me, partner, stream: null, cleanup: [], settings: loadSettings(params.room, role) };
   showGate(ctx);
-  return () => runCleanup(ctx);
+  // 離開這一頁：連線收掉，登入畫面開著的相機也要關
+  return () => { runCleanup(ctx); stopStream(ctx.stream); };
 }
 
 function runCleanup(ctx) {
@@ -65,6 +66,7 @@ async function showGate(ctx) {
     errorBox,
     retry,
     join,
+    el('a', { class: 'switch-id', href: '#/' }, '換身分'),
   ));
 
   const remembered = storage.get(STORE.devices, {});

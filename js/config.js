@@ -3,7 +3,7 @@
 
 export const APP = {
   name: '智子',
-  version: '0.9.1', // 有一台沒開始錄就不倒數
+  version: '0.10.0', // 固定同一個房間：每台記住自己的身分，打開就進去
 };
 
 // VDO.Ninja 連線設定
@@ -65,6 +65,7 @@ export const STORE = {
   sessions: 'zhizi.sessions',
   devices: 'zhizi.devices',
   crewName: 'zhizi.crewName',
+  me: 'zhizi.me', // 這台裝置的身分：上次用哪一條連結進去
 };
 
 // 每個串流在 VDO.Ninja 上的 ID：房間代碼加角色，只用英數字和底線

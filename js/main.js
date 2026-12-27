@@ -2,7 +2,7 @@
 // 依網址 # 後面的路徑決定要畫哪個畫面；切換路徑時先清掉上一個畫面的連線。
 
 import { ROLE, APP } from './config.js';
-import { parseRoute } from './links.js';
+import { parseRoute, rememberMe, recallMe, adoptSession } from './links.js';
 import { el, mount, toast } from './util.js';
 import { renderHome } from './views/home.js';
 import { renderDirector } from './views/director.js';
@@ -21,11 +21,22 @@ function route() {
   try { cleanup?.(); } catch { /* 上一個畫面已經清掉 */ }
   cleanup = null;
 
+  // 直接打開智子（網址後面什麼都沒有）：這台有身分就直接進房間。首頁的網址是 #/，不會被帶走
+  if (!location.hash || location.hash === '#') {
+    const me = recallMe();
+    if (me) history.replaceState(null, '', me.hash);
+  }
+
   const { view, params, error } = parseRoute();
   if (error) return renderError(error);
   // 被別的網站包在框架裡時，不開相機、不連線（模擬模式除外，給本機測試用）
   if (isFramed() && !params.mock && view !== 'home') {
     return renderError('智子不能在其他網頁裡面開啟。請直接用瀏覽器打開導演給的連結。');
+  }
+
+  if (view !== 'home' && !params.mock) {
+    rememberMe(location.hash);
+    if (view === ROLE.DIRECTOR) adoptSession(params).catch(() => { /* 存不了也不影響進導演室 */ });
   }
 
   try {
@@ -36,7 +47,7 @@ function route() {
       case ROLE.B: cleanup = renderActor(app, params, view); break;
       default: {
         const sessionId = new URLSearchParams((location.hash.split('?')[1]) || '').get('s');
-        renderHome(app, { sessionId });
+        renderHome(app, { sessionId, create: location.hash === '#/new' });
       }
     }
   } catch (err) {

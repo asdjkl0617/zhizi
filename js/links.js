@@ -42,7 +42,48 @@ export function getSession(id) {
   return listSessions().find((s) => s.id === id) || null;
 }
 
+/**
+ * 記住這台裝置的身分：打開過任何一條有效的連結，之後直接打開智子就會回到同一個房間、同一個身分。
+ * 只存在這台裝置的瀏覽器裡，跟連結本身含有的資料一樣，沒有多存別的。
+ */
+export function rememberMe(hash) {
+  storage.set(STORE.me, { hash });
+}
+
+/** 這台裝置記得的身分；沒有或已經壞掉就回傳 null。回傳 { hash, view, params } */
+export function recallMe() {
+  const hash = storage.get(STORE.me, null)?.hash;
+  if (typeof hash !== 'string' || hash.length > 1000) return null;
+  const { view, params, error } = parseRoute(hash);
+  return error || view === 'home' ? null : { hash, view, params };
+}
+
+export function forgetMe() { storage.set(STORE.me, null); }
+
+/**
+ * 用導演連結在另一台裝置進入導演室時，把房間也存進這台。
+ * 這樣 Mac 建立的房間，在 iPad 首頁一樣看得到、一樣能分享連結，不會又去建一間新的。
+ */
+export async function adoptSession(params) {
+  if (listSessions().some((s) => s.room === params.room)) return;
+  const session = {
+    id: randomId(8), name: params.name || '未命名的拍攝房間', nameA: params.nameA, nameB: params.nameB,
+    room: params.room, password: params.password, key: params.key, created: Date.now(),
+    keyHash: (await sha256Hex(params.key)).slice(0, 24),
+  };
+  if (listSessions().some((s) => s.room === params.room)) return;
+  storage.set(STORE.sessions, [session, ...listSessions()].slice(0, 20));
+}
+
+/** 目前在用的房間：上次進去的那一間，沒有的話就是最新建立的 */
+export function currentSession() {
+  const list = listSessions();
+  const room = recallMe()?.params.room;
+  return list.find((s) => s.room === room) || list[0] || null;
+}
+
 export function deleteSession(id) {
+  if (getSession(id)?.room === recallMe()?.params.room) forgetMe();
   storage.set(STORE.sessions, listSessions().filter((s) => s.id !== id));
 }
 

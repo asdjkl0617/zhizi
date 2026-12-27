@@ -52,20 +52,10 @@ export class Net extends BaseNet {
       throw new Error('連線元件沒有載入成功，請重新整理頁面。');
     }
     this.emit('status', { state: 'connecting' });
-    const vdo = new window.VDONinjaSDK({
-      password: this.password,
-      salt: SIGNAL.salt,
-      label: this.label,
-      debug: this.debug,
-      // SDK 預設重連 5 次（約 30 秒）就放棄，之後要重新整理才連得回來。
-      // 戶外訊號可能斷更久，所以讓它一直試（間隔最長 30 秒），錄影本來就不受影響。
-      maxReconnectAttempts: 100000,
-    });
-    this.vdo = vdo;
-    this.#wire(vdo);
     // 手機網路一恢復就馬上重連，不用等重連間隔（最長 30 秒）。
     // SDK 沒有公開這個功能，只在它正在等下一次重連時才插隊，出錯就照 SDK 原本的節奏。
     this.onOnline = () => {
+      this.wakeRetry?.(); // 還在等第一次連線：馬上再試
       const v = this.vdo;
       if (!v || this.closed || !v._reconnectTimer) return;
       try {
@@ -77,13 +67,54 @@ export class Net extends BaseNet {
       } catch { /* 交回 SDK 自己的重連 */ }
     };
     window.addEventListener('online', this.onOnline);
-    await vdo.connect();
-    await vdo.joinRoom({ room: this.room, password: this.password });
+    // 打開的當下網路不好：一直自己重試，不用叫人重新整理
+    for (let tries = 0; ; tries++) {
+      try {
+        await this.#connectOnce();
+        break;
+      } catch (err) {
+        if (this.closed) return;
+        if (this.debug) console.warn('[智子] 第一次連線失敗，稍後再試', err);
+        this.emit('status', { state: 'reconnecting' });
+        const delay = Math.min(2000 * (tries + 1), 10_000);
+        await new Promise((resolve) => { this.wakeRetry = resolve; setTimeout(resolve, delay); });
+        this.wakeRetry = null;
+        if (this.closed) return;
+      }
+    }
     this.emit('status', { state: 'online' });
     // 每 15 秒再報一次名字（對方重新整理頁面後才認得出我）
     this.helloTimer = setInterval(() => {
       for (const [sid, w] of this.watched) if (w.live && !w.paused) this.send({ t: 'hello', label: this.label }, { streamID: sid });
     }, 15000);
+  }
+
+  /** 連線並加入房間一次；失敗就把這次的連線收乾淨再丟出錯誤（下一次用全新的連線，等於重新整理） */
+  async #connectOnce() {
+    const vdo = new window.VDONinjaSDK({
+      password: this.password,
+      salt: SIGNAL.salt,
+      label: this.label,
+      debug: this.debug,
+      // SDK 預設重連 5 次（約 30 秒）就放棄，之後要重新整理才連得回來。
+      // 戶外訊號可能斷更久，所以讓它一直試（間隔最長 30 秒），錄影本來就不受影響。
+      maxReconnectAttempts: 100000,
+    });
+    this.vdo = vdo;
+    this.#wire(vdo);
+    let timer;
+    try {
+      await Promise.race([
+        (async () => { await vdo.connect(); await vdo.joinRoom({ room: this.room, password: this.password }); })(),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('連線逾時')), 20_000); }),
+      ]);
+    } catch (err) {
+      try { Promise.resolve(vdo.disconnect()).catch(() => {}); } catch { /* 本來就沒連上 */ }
+      throw err || new Error('連線失敗');
+    } finally {
+      clearTimeout(timer);
+    }
+    if (this.closed) { try { vdo.disconnect(); } catch { /* 已經離開這一頁 */ } }
   }
 
   /**
@@ -280,7 +311,15 @@ export class Net extends BaseNet {
     this.publishedId = streamID;
     const opts = { streamID, label, media: maxBitrate ? { video: { maxBitrate } } : undefined };
     this.lastPublish = { stream, opts };
-    await this.vdo.publish(stream, opts);
+    if (this.closed) return;
+    try {
+      await this.vdo.publish(stream, opts);
+    } catch (err) {
+      // 剛連上又斷：過幾秒自己再發布，不要讓整個連線流程停在這裡
+      if (this.debug) console.warn('[智子] 發布失敗，稍後再試', err);
+      clearTimeout(this.conflictTimer);
+      this.conflictTimer = setTimeout(() => this.#retryPublish(), 3000);
+    }
   }
 
   /**
@@ -342,7 +381,13 @@ export class Net extends BaseNet {
     const w = this.watched.get(streamID);
     w.paused = false;
     this.emit('remoteState', { streamID, state: 'waiting' });
-    await this.vdo.view(streamID, w.opts);
+    if (this.closed) return;
+    try {
+      await this.vdo.view(streamID, w.opts);
+    } catch (err) {
+      if (this.debug) console.warn('[智子] 要不到畫面，稍後再試', streamID, err);
+      this.#scheduleRewatch(streamID);
+    }
   }
 
   /** 暫停看某個人（演員錄影時用，省頻寬）；之後用 resume() 恢復 */

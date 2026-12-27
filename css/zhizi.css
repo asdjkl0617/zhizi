@@ -144,7 +144,6 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .session-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--hair); }
 .session-row:first-child { border-top: 0; }
 .session-row a { text-decoration: none; display: flex; flex-direction: column; }
-.session-row.current strong { color: var(--line); }
 
 /* ==========================================================================
    監看畫面（導演、組員共用）
@@ -824,3 +823,9 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .director .cue-overlay[data-kind^='blackout'] { background: none; place-items: start center; padding-top: calc(74px + var(--safe-top)); }
 .director .cue-overlay[data-kind^='blackout'] .cue-word { font-size: 34px; line-height: 1.2; min-width: 88px; padding: 8px 22px; border-radius: 10px; background: var(--warn); color: #2A1C04; text-align: center; }
 @media (max-width: 900px) { .director .cue-overlay[data-kind^='blackout'] { padding-top: calc(112px + var(--safe-top)); } }
+
+/* 固定房間：回到自己房間的面板、換身分 */
+.guest-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.links > .note, .create > .note { margin: 0; }
+.switch-id { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; font-size: 14px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.gate .switch-id { color: var(--sky-muted); margin-top: -8px; }
