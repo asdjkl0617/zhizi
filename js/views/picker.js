@@ -1,10 +1,11 @@
 // 智子：選身分
 //
-// 大家共用同一條連結，打開後在這裡選自己是誰，進同一間房間。裝置常常會換，所以每次打開都要選。
+// 大家共用同一條連結，打開後在這裡選自己是誰，進同一間房間。裝置常常會換，所以每次打開都要選，
+// 哪一台都能選任何身分，包括導演。
 // 進去之後網址會帶著身分：錄影途中頁面被重新整理，會直接回到原本的位置，不用再選一次。
 
 import { ROLE, STORE } from '../config.js';
-import { roleHash, recallRoom, listSessions } from '../links.js';
+import { roleHash, recallRoom, roomCode } from '../links.js';
 import { el, mount, toast, storage, cleanText } from '../util.js';
 
 export function renderPicker(app, params) {
@@ -12,11 +13,7 @@ export function renderPicker(app, params) {
   document.title = '智子';
   const last = recallRoom()?.last || '';
   const suffix = params.mock ? '&mock=1' : '';
-  const go = (role) => {
-    const hash = roleHash(role, params);
-    if (hash) location.hash = hash + suffix;
-    return !!hash;
-  };
+  const go = (role) => { location.hash = roleHash(role, params) + suffix; };
 
   const option = (role, name, note) => {
     const button = el('button', { type: 'button', class: 'pick' },
@@ -48,29 +45,25 @@ export function renderPicker(app, params) {
   enter.addEventListener('click', submitCrew);
   nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) submitCrew(); });
 
-  // 導演：舊的演員、組員連結不含開錄的權限，要改用共用連結
-  const directorHelp = el('p', { class: 'pick-more note', hidden: true }, '這台用的是舊連結，不能當導演。請重新掃一次邀請連結的 QR Code。');
-
-  const expand = (button, box) => {
-    for (const [btn, other] of [[c, crewForm], [d, directorHelp]]) {
-      const on = btn === button && box.hidden;
-      other.hidden = !on;
-      btn.setAttribute('aria-expanded', String(on));
-    }
-  };
   c.setAttribute('aria-expanded', 'false');
-  c.addEventListener('click', () => { expand(c, crewForm); if (!crewForm.hidden && !nameInput.value) nameInput.focus(); });
-  d.addEventListener('click', () => { if (!go(ROLE.DIRECTOR)) expand(d, directorHelp); });
+  c.addEventListener('click', () => {
+    crewForm.hidden = !crewForm.hidden;
+    c.setAttribute('aria-expanded', String(!crewForm.hidden));
+    if (!crewForm.hidden && !nameInput.value) nameInput.focus();
+  });
+  d.addEventListener('click', () => go(ROLE.DIRECTOR));
 
-  const canManage = listSessions().some((s) => s.room === params.room);
   mount(app, el('div', { class: 'picker' },
     el('header', {},
       el('div', { class: 'mark', 'aria-hidden': 'true' }, el('span', { class: 'mark-dot' })),
       el('h1', {}, params.name || '智子'),
     ),
     el('h2', {}, '你是誰？'),
-    el('div', { class: 'pick-list' }, a, b, c, crewForm, d, directorHelp),
-    canManage ? el('a', { class: 'switch-id', href: '#/' }, '房間與分享連結') : null,
+    el('div', { class: 'pick-list' }, a, b, c, crewForm, d),
+    el('footer', {},
+      el('span', { class: 'room-code' }, '房間代碼 ', el('b', {}, roomCode(params.room))),
+      params.mock ? null : el('a', { class: 'switch-id', href: '#/' }, '房間與分享連結'),
+    ),
   ));
   return () => {};
 }

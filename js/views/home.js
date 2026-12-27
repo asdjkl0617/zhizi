@@ -4,7 +4,7 @@
 // 平常打開智子會先到「選身分」（picker.js）；這一頁是導演管理房間、分享連結用的。
 
 import { ROLE, APP } from '../config.js';
-import { createSession, listSessions, getSession, deleteSession, buildLinks, currentSession, JOIN } from '../links.js';
+import { createSession, listSessions, getSession, deleteSession, buildLinks, currentSession, roomCode, JOIN } from '../links.js';
 import { el, mount, toast, copyText, shareLink, shareToast, makeQr } from '../util.js';
 
 export function renderHome(app, { sessionId, create = false } = {}) {
@@ -78,6 +78,7 @@ function sessionPanel(session) {
       el('a', { class: 'btn primary', href: links[ROLE.DIRECTOR] }, '進入導演室'),
     ),
     el('ul', { class: 'link-list' }, rows.map(linkRow)),
+    el('p', { class: 'room-code' }, '房間代碼 ', el('b', {}, roomCode(session.room))),
     el('p', { class: 'note' }, '每台只要打開一次，之後直接打開智子就會問「你是誰」，選了就進這一間。'),
     el('a', { class: 'btn ghost', href: '#/new' }, '建立另一個拍攝房間'),
   );
@@ -143,7 +144,7 @@ function sessionRow(s) {
     renderHome(document.getElementById('app'), { sessionId: new URLSearchParams(location.hash.split('?')[1] || '').get('s') });
   });
   return el('li', { class: 'session-row' },
-    el('a', { href: `#/?s=${s.id}` }, el('strong', {}, s.name), el('span', { class: 'note' }, `${s.nameA} 和 ${s.nameB}，${when} 建立`)),
+    el('a', { href: `#/?s=${s.id}` }, el('strong', {}, s.name), el('span', { class: 'note' }, `代碼 ${roomCode(s.room)}，${when}`)),
     del,
   );
 }

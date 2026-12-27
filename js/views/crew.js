@@ -153,17 +153,12 @@ function startCrew(app, params, crewName) {
     if (e.detail.data?.t === 'net' && e.detail.streamID === `${params.room}_d`) lateness.note(e.detail.data.at);
   });
 
-  // 導演的無聲口令（Action 倒數、CUT、停電）：要用連結裡的導演金鑰雜湊驗證，別人冒充不了
+  // 導演的無聲口令（Action 倒數、CUT、停電）：要驗證是這間房間的人送的，外人冒充不了
   const seenNonces = new Set();
-  let warnedOldLink = false;
   net.addEventListener('data', async (e) => {
     const d = e.detail.data;
     if (d?.t !== 'cmd' || !['cue.action', 'cue.cut', 'cue.blackout'].includes(d.c)) return;
-    if (!params.keyHash) {
-      if (!warnedOldLink) { warnedOldLink = true; toast('這是舊的組員連結，收不到導演的 CUT、Action 和停電。請跟導演重新要一次連結。', { tone: 'error', ms: 8000 }); }
-      return;
-    }
-    if (!(await acceptDirectorCommand(d, params.keyHash, seenNonces))) return;
+    if (!(await acceptDirectorCommand(d, params, seenNonces))) return;
     if (d.c === 'cue.action') cue.countdown();
     else if (d.c === 'cue.blackout') cue.blackout(lateness.of(d.at));
     else cue.cut();

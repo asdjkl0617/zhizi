@@ -25,7 +25,7 @@ import { createActorChat } from './chatview.js';
 import { createCueOverlay } from './cue.js';
 import { startNetReport } from '../netstat.js';
 import { createMsgMarks } from '../msglog.js';
-import { loadLight, saveLight, sanitizeLight, lightHex } from '../light.js';
+import { loadLight, saveLight, sanitizeLight, lightHex, LIGHT_LEVELS, LIGHT_COLORS } from '../light.js';
 import { el, mount, toast, storage, initial, isPhone, cleanText, cleanNumber, randomId } from '../util.js';
 
 export function renderActor(app, params, role) {
@@ -160,10 +160,11 @@ function showCall(ctx, remote) {
   const micBtn = el('button', { type: 'button', class: 'ctl', 'aria-pressed': 'false', 'aria-label': '麥克風' }, iconMic());
   const flipBtn = el('button', { type: 'button', class: 'ctl', 'aria-label': '換鏡頭' }, iconFlip());
   const chatBtn = el('button', { type: 'button', class: 'ctl', 'aria-label': '訊息' }, iconChat(), el('span', { class: 'ctl-badge', hidden: true }));
+  const lightBtn = el('button', { type: 'button', class: 'ctl', 'aria-expanded': 'false', 'aria-label': '補光' }, iconLight());
   const recBtn = el('button', { type: 'button', class: 'ctl rec', 'aria-pressed': 'false', 'aria-label': '自己錄影' }, iconRec());
   const takesBtn = el('button', { type: 'button', class: 'ctl', 'aria-label': '素材' }, iconFolder());
   const endBtn = el('button', { type: 'button', class: 'ctl end', 'aria-label': '掛斷' }, iconEnd());
-  const controls = el('div', { class: 'call-controls' }, micBtn, isPhone() ? flipBtn : null, chatBtn, recBtn, takesBtn, endBtn);
+  const controls = el('div', { class: 'call-controls' }, micBtn, isPhone() ? flipBtn : null, chatBtn, lightBtn, recBtn, takesBtn, endBtn);
 
   const takesPanel = createTakesPanel({ perMinute: () => mbPerMinute(ctx.settings) });
   ctx.takesPanel = takesPanel;
@@ -182,13 +183,23 @@ function showCall(ctx, remote) {
     names: { a: params.nameA, b: params.nameB },
     onOpenChange: (open) => {
       root.classList.toggle('chatting', open);
-      if (open) { unread = 0; root.classList.remove('show-controls'); }
+      if (open) { unread = 0; root.classList.remove('show-controls'); openLight(false); }
       updateBadge();
     },
   });
 
+  // 補光面板：演員自己也能調，跟導演的「錄影設定」是同一個設定，誰最後按就用誰的
+  const lightSeg = (key, options, label) => el('div', { class: 'light-seg', role: 'radiogroup', 'aria-label': label },
+    options.map(([v, text]) => {
+      const b = el('button', { type: 'button', role: 'radio', dataset: { key, v: String(v) } }, text);
+      b.addEventListener('click', () => setLight({ ...light, [key]: v }));
+      return b;
+    }));
+  const lightNote = el('p', { hidden: true }, '翻回前鏡頭才會亮');
+  const lightPop = el('div', { class: 'light-pop', hidden: true }, lightSeg('l', LIGHT_LEVELS, '補光強度'), lightSeg('c', LIGHT_COLORS, '補光顏色'), lightNote);
+
   const root = el('div', { class: 'call', dataset: { partner: 'waiting', rec: 'off' } },
-    remote, waiting, strip, selfBox, recMark, banner, soundTap, camLost, chat.root, controls, takesPanel.root, cue.root, flash);
+    remote, waiting, strip, selfBox, recMark, banner, soundTap, camLost, chat.root, controls, lightPop, takesPanel.root, cue.root, flash);
   mount(ctx.app, root);
 
   // ── 手機鍵盤跳出來時：通話畫面貼齊「鍵盤上方看得到的範圍」 ──
@@ -216,11 +227,12 @@ function showCall(ctx, remote) {
   const showControls = () => {
     root.classList.add('show-controls');
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => root.classList.remove('show-controls'), 3000);
+    hideTimer = setTimeout(() => { if (lightPop.hidden) root.classList.remove('show-controls'); }, 3000);
   };
   root.addEventListener('click', (e) => {
-    if (e.target.closest('button') || e.target.closest('.takes-panel') || e.target.closest('.float-chat')) return;
+    if (e.target.closest('button') || e.target.closest('.light-pop') || e.target.closest('.takes-panel') || e.target.closest('.float-chat')) return;
     if (chat.isOpen) return; // 打字時點畫面不叫出控制列
+    if (!lightPop.hidden) { openLight(false); return; } // 點旁邊收起補光
     showControls();
   });
 
@@ -263,7 +275,24 @@ function showCall(ctx, remote) {
     root.style.setProperty('--fill', lightHex(light.c));
     // 瀏覽器自己的上下列會跟著網頁底色走，一起變亮
     document.body.style.background = level ? lightHex(light.c) : '';
+    for (const b of lightPop.querySelectorAll('button')) {
+      b.setAttribute('aria-checked', String(b.dataset.v === String(light[b.dataset.key])));
+      b.disabled = b.dataset.key === 'c' && light.l === 0;
+    }
+    lightNote.hidden = !(light.l && !level);
   }
+  function setLight(next) {
+    light = sanitizeLight(next, light);
+    saveLight(params.room, role, light);
+    applyLight();
+    sendStatus();
+  }
+  function openLight(open) {
+    lightPop.hidden = !open;
+    lightBtn.setAttribute('aria-expanded', String(open));
+    if (open || root.classList.contains('show-controls')) showControls();
+  }
+  lightBtn.addEventListener('click', () => openLight(lightPop.hidden));
   ctx.cleanup.push(() => { document.body.style.background = ''; });
 
   // ── 防止螢幕關掉 ──
@@ -519,7 +548,7 @@ function showCall(ctx, remote) {
     const d = e.detail.data;
     if (!d || d.t !== 'cmd') return;
     // 只接受導演的指令：金鑰要對、時間要在兩分鐘內、同一個指令編號只處理一次（防重播）
-    if (!(await acceptDirectorCommand(d, params.keyHash, seenNonces))) return;
+    if (!(await acceptDirectorCommand(d, params, seenNonces))) return;
     const reply = (extra) => net.send({ t: 'rec', role, ...extra }, e.detail.uuid);
     switch (d.c) {
       case 'ping':
@@ -567,10 +596,7 @@ function showCall(ctx, remote) {
         reply({ s: 'synced', id: typeof d.id === 'string' ? d.id.slice(0, 24) : '' });
         break;
       case 'light.set':
-        light = sanitizeLight(d.v, light);
-        saveLight(params.room, role, light);
-        applyLight();
-        sendStatus();
+        setLight(d.v);
         break;
       case 'settings.set': {
         const next = sanitizeSettings(d.s);
@@ -865,5 +891,6 @@ function svg(path) {
 function iconMic() { return svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'); }
 function iconFlip() { return svg('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9.5 13.5a2.5 2.5 0 0 0 5 0M14.5 13.5l1-1M9.5 13.5l-1 1"/>'); }
 function iconEnd() { return svg('<path d="M3 14c5-5 13-5 18 0l-2.5 2.5-3-1.5v-2.5a10 10 0 0 0-5 0V15l-3 1.5z"/>'); }
+function iconLight() { return svg('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>'); }
 function iconRec() { return svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor"/>'); }
 function iconFolder() { return svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'); }

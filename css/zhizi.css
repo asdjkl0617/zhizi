@@ -848,7 +848,7 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .pick-more .field input { width: 100%; min-width: 0; }
 .pick-more .btn { white-space: nowrap; min-height: 48px; }
 .pick-more[hidden] { display: none; }
-.picker .switch-id { align-self: flex-start; padding: 0; }
+.picker footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 @media (prefers-reduced-motion: reduce) { .pick-dot { transition: none; } }
 
 /* ── 螢幕補光 ── 對方的畫面縮小，四周是亮的，用螢幕照亮演員的臉（js/light.js） */
@@ -882,3 +882,22 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .light-row { display: grid; gap: 8px; }
 .light-row strong { font-size: 15px; font-weight: 500; }
 .light-row .seg button:disabled { opacity: 0.4; cursor: default; }
+
+/* 房間代碼：每台一樣就是同一間 */
+.room-code { margin: 0; font-size: 14px; color: var(--muted); }
+.room-code b { font-family: var(--num); font-weight: 600; font-size: 18px; letter-spacing: 0.08em; color: var(--text); }
+
+/* 演員端的補光面板 */
+.call-controls { max-width: 336px; margin: 0 auto; }
+.call.show-controls .float-chat { bottom: 180px; }
+.light-pop { position: absolute; left: 50%; bottom: calc(184px + var(--safe-bottom)); transform: translateX(-50%); z-index: 9; width: min(336px, calc(100% - 24px)); padding: 12px; border-radius: 18px; background: rgba(14, 26, 51, 0.94); display: grid; gap: 10px; }
+.light-pop p { margin: 0; font-size: 14px; color: var(--sky-muted); text-align: center; }
+.light-seg { display: flex; gap: 6px; }
+.light-seg button { flex: 1; min-height: 48px; border: 0; border-radius: 12px; background: rgba(230, 236, 247, 0.1); color: var(--sky-text); font: inherit; font-size: 16px; cursor: pointer; }
+.light-seg button[aria-checked='true'] { background: var(--star); color: var(--on-star); font-weight: 500; }
+.light-seg button:disabled { opacity: 0.4; cursor: default; }
+@media (min-width: 700px) {
+  .call-controls { max-width: none; }
+  .call.show-controls .float-chat { bottom: 104px; }
+  .light-pop { bottom: calc(108px + var(--safe-bottom)); }
+}

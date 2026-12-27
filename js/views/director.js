@@ -8,7 +8,7 @@
 // 開錄時導演的麥克風自動關閉；可以看演員互傳的訊息、清空訊息。
 
 import { ROLE, REC_ACK, streamIdOf } from '../config.js';
-import { buildLinks, makeDirectorCommand, JOIN } from '../links.js';
+import { buildLinks, makeDirectorCommand, roomAuth, roomCode, JOIN } from '../links.js';
 import { createNet } from '../net.js';
 import { formatElapsed, formatBytes } from '../recorder.js';
 import { el, mount, toast, clock, copyText, cleanText, cleanNumber, randomId, storage, shareLink, shareToast, makeQr } from '../util.js';
@@ -29,6 +29,10 @@ import { sanitizeLight, sameLight } from '../light.js';
 export function renderDirector(app, params) {
   document.body.dataset.theme = 'sophon';
   document.title = `導演室｜${params.name || '智子'}`;
+
+  // 指令的驗證碼：從房間密碼算出來，哪一台當導演都一樣
+  const auth = { room: '', key: params.key };
+  const authReady = roomAuth(params).then((v) => { auth.room = v; });
 
   const idA = streamIdOf(params.room, ROLE.A);
   const idB = streamIdOf(params.room, ROLE.B);
@@ -151,7 +155,7 @@ export function renderDirector(app, params) {
         toast(`${names[role]} 沒有回應設定，請確認那台裝置有連上。`, { tone: 'error', ms: 6000 });
         return;
       }
-      net.send(makeDirectorCommand(params.key, 'settings.set', { s: dset[role] }), { streamID: sidOf[role] });
+      net.send(makeDirectorCommand(auth, 'settings.set', { s: dset[role] }), { streamID: sidOf[role] });
     };
     tick();
     pushTimers[role] = setInterval(tick, 2000);
@@ -173,7 +177,7 @@ export function renderDirector(app, params) {
         toast(`${names[role]} 沒有回應補光，請確認那台裝置有連上。`, { tone: 'error', ms: 6000 });
         return;
       }
-      net.send(makeDirectorCommand(params.key, 'light.set', { v }), { streamID: sidOf[role] });
+      net.send(makeDirectorCommand(auth, 'light.set', { v }), { streamID: sidOf[role] });
     };
     tick();
     lightTimers[role] = setInterval(tick, 1500);
@@ -192,7 +196,7 @@ export function renderDirector(app, params) {
   /** 同步標記：兩位演員畫面閃白並嗶一聲 */
   function sendSync({ quiet = false } = {}) {
     const id = roll?.id || '';
-    for (const r of roles) net.send(makeDirectorCommand(params.key, 'sync', { id }), { streamID: sidOf[r] });
+    for (const r of roles) net.send(makeDirectorCommand(auth, 'sync', { id }), { streamID: sidOf[r] });
     if (roll) roll.synced = Date.now() - roll.startedAt;
     if (!quiet) toast('已送出同步標記'); // 開錄時自動送的不跳提示，免得蓋住倒數和智子
   }
@@ -278,7 +282,7 @@ export function renderDirector(app, params) {
     names: { a: params.nameA, b: params.nameB },
     canClear: true,
     onClear: () => {
-      for (const role of roles) net.send(makeDirectorCommand(params.key, 'chat.clear'), { streamID: sidOf[role] });
+      for (const role of roles) net.send(makeDirectorCommand(auth, 'chat.clear'), { streamID: sidOf[role] });
       toast('已請兩位演員清空訊息');
     },
     onClose: () => root.classList.remove('panel-open'),
@@ -417,7 +421,7 @@ export function renderDirector(app, params) {
     hintUntil = 0;
     clearTimeout(roll.actionTimer);
     // 帶上「幾毫秒後停」：演員自己倒數停錄，導演的 iPad 就算剛好鎖螢幕也不會停不下來
-    net.send(makeDirectorCommand(params.key, 'cue.cut', { id: roll.id, stopIn: tail * 1000 }));
+    net.send(makeDirectorCommand(auth, 'cue.cut', { id: roll.id, stopIn: tail * 1000 }));
     cue.cut();
     root.classList.add('cutting');
     sophon.setAttribute('aria-label', 'CUT 了，稍後停錄');
@@ -431,14 +435,14 @@ export function renderDirector(app, params) {
   /** 無聲倒數：所有人畫面同時 3、2、1、ACTION */
   function sendAction() {
     if (!roll) return;
-    net.send(makeDirectorCommand(params.key, 'cue.action', { id: roll.id }));
+    net.send(makeDirectorCommand(auth, 'cue.action', { id: roll.id }));
     cue.countdown();
     roll.actionAt = Date.now() - roll.startedAt;
   }
 
   /** 停電：組員和自己的畫面同時倒數；演員不會看到。錄影中會記進場記 */
   function sendBlackout() {
-    net.send(makeDirectorCommand(params.key, 'cue.blackout', { id: roll?.id || '' }));
+    net.send(makeDirectorCommand(auth, 'cue.blackout', { id: roll?.id || '' }));
     cue.blackout();
     if (roll) {
       roll.blackout = Date.now() - roll.startedAt + BLACKOUT_AT_MS;
@@ -553,7 +557,7 @@ export function renderDirector(app, params) {
       if (finished) return;
       for (const role of [...pending]) {
         if (isDone(role)) { pending.delete(role); if (roll) roll.confirmed[role] = true; continue; }
-        if (resend) net.send(makeDirectorCommand(params.key, c, extra), { streamID: sidOf[role] });
+        if (resend) net.send(makeDirectorCommand(auth, c, extra), { streamID: sidOf[role] });
       }
       if (!pending.size || Date.now() - t0 > REC_ACK.giveUpMs) {
         finished = true;
@@ -645,7 +649,7 @@ export function renderDirector(app, params) {
     if (rec?.s !== 'recording' || !rec.id || roll?.id === rec.id || !stoppedTakes.has(rec.id)) return;
     if (Date.now() - (orphanSentAt[role] || 0) < 2000) return; // 兩秒最多補送一次
     orphanSentAt[role] = Date.now();
-    net.send(makeDirectorCommand(params.key, 'rec.stop', { id: rec.id }), { streamID: sidOf[role] });
+    net.send(makeDirectorCommand(auth, 'rec.stop', { id: rec.id }), { streamID: sidOf[role] });
     const key = `${rec.id}:${role}`;
     if (!orphanToasted.has(key)) {
       orphanToasted.add(key);
@@ -669,6 +673,7 @@ export function renderDirector(app, params) {
 
   (async () => {
     try {
+      await authReady;
       await net.start();
       await net.publish(selfMedia.stream, { streamID: myId, label: 'director', maxBitrate: PEER_VIDEO.maxBitrate });
       await net.watch(idA, { audio: true, video: true, label: 'director' });
@@ -709,34 +714,22 @@ export function renderDirector(app, params) {
 
 /** 導演室裡的邀請連結面板（不用回首頁也能再複製一次） */
 function buildLinksSheet(params) {
-  const session = { room: params.room, password: params.password, key: params.key, name: params.name, nameA: params.nameA, nameB: params.nameB };
-  const sheet = el('aside', { class: 'links-sheet', hidden: true, 'aria-label': '邀請連結' });
-  (async () => {
-    const { sha256Hex } = await import('../util.js');
-    try {
-      session.keyHash = (await sha256Hex(params.key)).slice(0, 24);
-    } catch (err) {
-      sheet.append(el('p', { class: 'note' }, err.message));
-      return;
-    }
-    const links = buildLinks(session);
-    const link = links[JOIN];
-    const share = el('button', { type: 'button', class: 'btn small primary' }, '分享');
-    share.addEventListener('click', async () => shareToast(await shareLink({ title: '智子連結', url: link }), '共用'));
-    const copy = el('button', { type: 'button', class: 'btn small' }, '複製');
-    copy.addEventListener('click', async () => toast((await copyText(link)) ? '已複製連結' : '複製失敗'));
-    const svg = makeQr(link);
-    const qr = el('div', { class: 'qr', hidden: !svg });
-    if (svg) qr.innerHTML = svg; // 本機的 QR 元件自己畫的圖，不含外來文字
-    sheet.append(
-      el('h2', {}, '邀請連結'),
-      el('p', { class: 'note' }, '大家都用這一條，打開後選自己的身分。換了新的裝置，掃這個就好。'),
-      qr,
-      el('div', { class: 'sheet-actions' }, share, copy),
-      el('a', { class: 'btn small ghost', href: '#/' }, '回到首頁'),
-    );
-  })();
-  return sheet;
+  const link = buildLinks(params)[JOIN];
+  const share = el('button', { type: 'button', class: 'btn small primary' }, '分享');
+  share.addEventListener('click', async () => shareToast(await shareLink({ title: '智子連結', url: link }), '共用'));
+  const copy = el('button', { type: 'button', class: 'btn small' }, '複製');
+  copy.addEventListener('click', async () => toast((await copyText(link)) ? '已複製連結' : '複製失敗'));
+  const svg = makeQr(link);
+  const qr = el('div', { class: 'qr', hidden: !svg });
+  if (svg) qr.innerHTML = svg; // 本機的 QR 元件自己畫的圖，不含外來文字
+  return el('aside', { class: 'links-sheet', hidden: true, 'aria-label': '邀請連結' },
+    el('h2', {}, '邀請連結'),
+    el('p', { class: 'note' }, '大家都用這一條，打開後選自己的身分。換了新的裝置，掃這個就好。'),
+    qr,
+    el('p', { class: 'room-code' }, '房間代碼 ', el('b', {}, roomCode(params.room))),
+    el('div', { class: 'sheet-actions' }, share, copy),
+    el('a', { class: 'btn small ghost', href: '#/' }, '回到首頁'),
+  );
 }
 
 /** 演員回報的實際規格 → 一行字（來自網路，數字都先清理） */
