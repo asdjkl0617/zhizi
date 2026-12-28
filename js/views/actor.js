@@ -631,6 +631,8 @@ function showCall(ctx, remote) {
   function pausedText() {
     const v = ctx.stream?.getVideoTracks()[0]?.muted;
     const a = ctx.stream?.getAudioTracks()[0]?.muted;
+    // 換鏡頭失敗之類：聲音還在錄，但畫面已經停了
+    if (!swapping && ctx.stream?.getVideoTracks()[0]?.readyState !== 'live') return '相機中斷了，現在沒有錄到畫面，請停錄重來';
     if (!v && !a) { pausedAt = 0; return ''; }
     pausedAt = pausedAt || Date.now();
     if (Date.now() - pausedAt < 1500) return '';
@@ -760,6 +762,9 @@ function showCall(ctx, remote) {
     swapQueue = run.catch(() => {});
     return run;
   }
+  let camRetry = 0;
+  let camTimer = null;
+  ctx.cleanup.push(() => clearTimeout(camTimer));
   async function doSwapVideo(opts) {
     const oldTrack = ctx.stream?.getVideoTracks()[0];
     try {
@@ -775,11 +780,15 @@ function showCall(ctx, remote) {
       if (recorder.state === 'recording') await recorder.setSource(newTrack);
       await swapInCall(oldTrack, newTrack);
       camLost.hidden = true;
+      camRetry = 0;
       sendStatus();
       return true;
     } catch (err) {
-      toast(describeMediaError(err), { tone: 'error', ms: 5000 });
+      if (!camRetry) toast(describeMediaError(err), { tone: 'error', ms: 5000 }); // 自動重試時不要一直跳提示
       camLost.hidden = false;
+      // 相機一時被佔住：每 2 秒自己再試，最多約一分鐘，不用等演員點
+      if (camRetry < 30) { camRetry += 1; clearTimeout(camTimer); camTimer = setTimeout(recover, 2000); }
+      setTimeout(sendStatus, 50); // 馬上讓導演知道
       return false;
     }
   }
