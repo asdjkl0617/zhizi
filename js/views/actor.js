@@ -626,6 +626,17 @@ function showCall(ctx, remote) {
     remote.play().then(() => { soundTap.hidden = true; }).catch(() => {});
   });
 
+  /** 相機或麥克風被系統暫停超過 1.5 秒（例如有電話打進來）：檔案還在跑，但畫面停住或沒聲音，要讓導演知道 */
+  let pausedAt = 0;
+  function pausedText() {
+    const v = ctx.stream?.getVideoTracks()[0]?.muted;
+    const a = ctx.stream?.getAudioTracks()[0]?.muted;
+    if (!v && !a) { pausedAt = 0; return ''; }
+    pausedAt = pausedAt || Date.now();
+    if (Date.now() - pausedAt < 1500) return '';
+    return `${v && a ? '相機和麥克風' : v ? '相機' : '麥克風'}被系統暫停了（可能有來電），這一段${v ? '畫面會停住' : '沒有聲音'}`;
+  }
+
   // ── 狀態廣播（給導演和組員看規格、人數、錄影狀態）──
   function sendStatus() {
     const info = trackInfo(ctx.stream) || {};
@@ -650,7 +661,7 @@ function showCall(ctx, remote) {
         n: takeCount,
         used: storedMB,
         // 相機被系統收走、還沒接著錄：讓導演知道這一台目前沒在錄
-        err: cleanText(resumePending && !recError ? '相機被系統收走，回到智子會接著錄' : recError, 80),
+        err: cleanText(recError || (resumePending ? '相機被系統收走，回到智子會接著錄' : pausedText()), 80),
         bg: document.visibilityState !== 'visible',
         part: recorder.take?.part || 1,
         // 這一鏡實際錄出來的尺寸
@@ -756,14 +767,13 @@ function showCall(ctx, remote) {
       const fresh = await openVideo({ videoDeviceId: ctx.devices?.videoDeviceId, facingMode: opts.facingMode, settings: ctx.settings });
       const newTrack = fresh.getVideoTracks()[0];
       watchTrack(newTrack);
-      if (oldTrack) await net.replaceTrack(oldTrack, newTrack);
-      // SDK 內部的串流不一定是同一個物件，自己再確認一次本機串流換好了
       if (oldTrack && ctx.stream.getTracks().includes(oldTrack)) ctx.stream.removeTrack(oldTrack);
       if (!ctx.stream.getTracks().includes(newTrack)) ctx.stream.addTrack(newTrack);
-      try { oldTrack?.stop(); } catch { /* 忽略 */ }
       self.srcObject = ctx.stream;
       self.play().catch(() => {});
+      // 錄影最優先：先接上新鏡頭，再換通話。通話那邊出錯或沒訊號，都不能影響錄影
       if (recorder.state === 'recording') await recorder.setSource(newTrack);
+      await swapInCall(oldTrack, newTrack);
       camLost.hidden = true;
       sendStatus();
       return true;
@@ -772,6 +782,17 @@ function showCall(ctx, remote) {
       camLost.hidden = false;
       return false;
     }
+  }
+
+  /** 把通話裡的影像或聲音換成新的；失敗或卡住（最多等 3 秒）都不往外丟，錄影照常 */
+  async function swapInCall(oldTrack, newTrack) {
+    if (!oldTrack) return;
+    try {
+      await Promise.race([net.replaceTrack(oldTrack, newTrack), new Promise((_, no) => { setTimeout(() => no(new Error('逾時')), 3000); })]);
+    } catch (err) {
+      console.warn('[智子] 通話沒有換到新的鏡頭或麥克風', err);
+    }
+    try { oldTrack.stop(); } catch { /* 忽略 */ }
   }
 
   /** 重新開麥克風並換進通話；錄影的聲音斷了就分段 */
@@ -783,11 +804,10 @@ function showCall(ctx, remote) {
       });
       const newTrack = fresh.getAudioTracks()[0];
       newTrack.enabled = oldTrack ? oldTrack.enabled : true;
-      if (oldTrack) await net.replaceTrack(oldTrack, newTrack);
       if (oldTrack && ctx.stream.getTracks().includes(oldTrack)) ctx.stream.removeTrack(oldTrack);
       if (!ctx.stream.getTracks().includes(newTrack)) ctx.stream.addTrack(newTrack);
-      try { oldTrack?.stop(); } catch { /* 忽略 */ }
       if (recorder.state === 'recording' && !recorder.audioAlive) await splitRecording();
+      await swapInCall(oldTrack, newTrack);
       return true;
     } catch (err) {
       toast(describeMediaError(err), { tone: 'error', ms: 5000 });
@@ -798,6 +818,8 @@ function showCall(ctx, remote) {
   // ── 相機被系統中斷（例如切到別的 App）──
   // 錄影不停：畫布會停在最後一格，等回到智子時自動重新開相機
   function watchTrack(track) {
+    // 被系統暫停或恢復：馬上告訴導演，不用等下一次定時回報
+    for (const type of ['mute', 'unmute']) track?.addEventListener(type, () => { sendStatus(); setTimeout(sendStatus, 1600); });
     track?.addEventListener('ended', () => {
       if (swapping) return; // 正在換相機：舊的那顆本來就會結束
       if (track !== ctx.stream?.getVideoTracks()[0]) return; // 已經被換掉的舊相機

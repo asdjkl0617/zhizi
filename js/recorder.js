@@ -32,6 +32,8 @@ const AUDIO_MIMES = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;code
 /** 前鏡頭、後鏡頭；電腦或不知道時是空字串 */
 export const facingText = (f) => (f === 'environment' ? '後鏡頭' : f === 'user' && isPhone() ? '前鏡頭' : '');
 
+const MIN_PART_MS = 400; // 每一段最短的長度
+
 export class Recorder extends EventTarget {
   constructor(options = {}) {
     super();
@@ -42,6 +44,7 @@ export class Recorder extends EventTarget {
     this.part = null; // 目前這一段：{ mr, take, own, videoClone, audioClone }
     this.session = null; // 這一鏡（start 到 stop）：{ meta, stream, partNo, audio }
     this.rolling = false; // 正在換鏡頭（這一段收尾、下一段開始）
+    this.rollDone = Promise.resolve(); // 換完的時候解開；停錄要等它，才不會留下沒停乾淨的一段
     this.writeChain = Promise.resolve();
     // 畫布管線用
     this.timer = null;
@@ -295,6 +298,9 @@ export class Recorder extends EventTarget {
   async #finishPart(stopAt, final) {
     const p = this.part;
     if (!p) return null;
+    // 剛開的一段至少錄滿 0.4 秒：太短的話瀏覽器會交出空的檔案
+    const young = MIN_PART_MS - (Date.now() - p.take.startedAt);
+    if (young > 0) { await sleep(young); stopAt = Date.now(); }
     const counts = { ...this.counts };
     const frameMode = this.frameMode;
     await Recorder.#stopRecorder(p.mr);
@@ -334,6 +340,8 @@ export class Recorder extends EventTarget {
       return true;
     }
     this.rolling = true;
+    let rolled;
+    this.rollDone = new Promise((r) => { rolled = r; });
     try {
       const done = await this.#finishPart(Date.now(), false);
       if (done) this.emit('saved', { ...done, final: false, kind: 'video' });
@@ -353,6 +361,7 @@ export class Recorder extends EventTarget {
       return false;
     } finally {
       this.rolling = false;
+      rolled();
     }
   }
 
@@ -364,6 +373,8 @@ export class Recorder extends EventTarget {
 
   /** 停止錄影，等所有檔案寫完，回傳最後一段影像的紀錄 */
   async stop() {
+    // 剛好在換鏡頭：等新的一段開好再一起停。直接停的話，新的那一段會沒人管、一直錄下去
+    if (this.rolling) await this.rollDone;
     if (this.state !== 'recording') return this.take;
     // 停的這一刻先記下來（等片段寫完可能要好幾秒，不能算進這一鏡）
     const stopAt = Date.now();
