@@ -22,7 +22,7 @@
 7. 拍完收檔：
    - **房間的 Mac**：每停一次錄就自動下載到「下載」資料夾（Chrome 第一次會問能不能下載多個檔案，選允許）。
    - **戶外的手機**：點螢幕叫出控制列，按資料夾圖示打開「素材」，每一顆按「存到相簿」或「存到檔案」。檔案很大時（60 Mbps 每分鐘約 430 MB），分享選單可能失敗，就改按「存到檔案」，再到「檔案」App 的下載項目確認。
-8. 原始檔直接拿去剪接。只有剪接軟體抱怨格率不固定時，才用 `tools/conform-24.command` 另外轉一份固定 24 格的（原始檔不會被改，需要 `brew install ffmpeg`）。
+8. 剪接前先用 `tools/conform-24.command` 整理成固定 24 格（需要 `brew install ffmpeg`）。瀏覽器錄的每一格都是好的，但時間標記會飄半格，直接丟進 24 格時間軸會被重複、丟掉幾格。本來就是 24 格的檔案只對齊標記，**畫面和聲音完全不變**；原始檔也不會被改。
 
 ### 導演用 iPad mini 或 iPhone
 
@@ -196,7 +196,7 @@ js/views/online.js      導演室的在線名單
 js/views/cue.js         現場口令：無聲的 3、2、1、ACTION 倒數和 CUT（導演、組員、演員共用）
 js/recorder.js          錄影器（直接錄相機；換鏡頭分段、整鏡聲音檔）
 js/store.js             素材儲存（IndexedDB，每 10 秒存一段）
-tools/conform-24.command  Mac 用：另外轉一份固定 24 格 H.264（原始檔不動，剪接軟體需要時才用）
+tools/conform-24.command  Mac 用：剪接前整理成固定 24 格（24 格的檔案無損，其他格率才重壓；原始檔不動）
 js/vendor/              VDO.Ninja SDK v1.6.2（MPL-2.0）、qrcode-generator 1.4.4（MIT）
 ```
 
