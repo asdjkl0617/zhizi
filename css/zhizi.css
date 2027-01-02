@@ -942,5 +942,6 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .take-group strong { font-weight: 500; font-size: 18px; }
 .take-group span { font-size: 14px; color: var(--sky-muted); }
 .take-group .btn { min-height: 52px; }
+.takes-all .btn { width: 100%; min-height: 56px; margin: 4px 0 18px; }
 .take-row.grouped { border-top: 0; margin-left: 4px; padding: 10px 0 10px 14px; border-left: 2px solid rgba(230, 236, 247, 0.18); }
 .take-meta .take-part { color: var(--star); font-size: 15px; }

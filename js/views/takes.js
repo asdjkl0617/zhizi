@@ -8,9 +8,13 @@
 import { listTakes, getChunks, deleteTake } from '../store.js';
 import { formatElapsed, formatBytes, facingText } from '../recorder.js';
 import { el, toast, isPhone } from '../util.js';
+import { buildTar } from '../tar.js';
 
-/** 超過這個大小就不走分享選單（好幾個檔案一起分享時算總和） */
+/** 超過這個大小就不走分享選單 */
 export const SHARE_MAX_BYTES = 200 * 1024 * 1024;
+/** 「全部一起存」的上限：太大的話一失敗就要整個重來，改成一鏡一鏡存 */
+const SAVE_ALL_MAX_BYTES = 4 * 1024 ** 3;
+const DOWNLOAD_HINT = '跳出詢問時按「下載」。存好前不要關掉這一頁，檔案在「檔案」App 的「下載項目」';
 const totalBytes = (takes) => takes.reduce((sum, t) => sum + (Number(t.bytes) || 0), 0);
 
 // 本機儲存寫不進去時，記憶體裡的備援片段：takeId → Blob[]
@@ -25,7 +29,7 @@ export async function buildFile(take) {
   if (!all.length) throw new Error('這顆鏡頭沒有任何畫面資料');
   const type = (take.mime || 'video/mp4').split(';')[0];
   const blob = new Blob(all, { type });
-  return new File([blob], `${take.name}.${take.ext || 'mp4'}`, { type });
+  return new File([blob], `${take.name}.${take.ext || 'mp4'}`, { type, lastModified: take.startedAt || Date.now() });
 }
 
 /**
@@ -43,6 +47,12 @@ export async function saveTake(take, { preferShare = isPhone() } = {}) {
       // 分享失敗就改用下載
     }
   }
+  downloadFile(file);
+  return 'downloaded';
+}
+
+/** 下載一個檔案：瀏覽器一小塊一小塊寫，不會整個讀進記憶體 */
+function downloadFile(file) {
   const url = URL.createObjectURL(file);
   const a = el('a', { href: url, download: file.name });
   document.body.append(a);
@@ -50,17 +60,18 @@ export async function saveTake(take, { preferShare = isPhone() } = {}) {
   a.remove();
   // 幾 GB 的檔案可能要讀好幾分鐘，太早收回網址下載會失敗
   setTimeout(() => URL.revokeObjectURL(url), 10 * 60_000);
-  return 'downloaded';
 }
 
 /** 建立素材面板（覆蓋在通話畫面上） */
 export function createTakesPanel({ onClose, perMinute } = {}) {
   const list = el('ul', { class: 'takes-list' });
   const free = el('p', { class: 'takes-free' });
+  const allBox = el('div', { class: 'takes-all' });
   const close = el('button', { type: 'button', class: 'btn ghost' }, '關閉');
   const panel = el('section', { class: 'takes-panel', hidden: true, 'aria-label': '素材' },
     el('header', {}, el('h2', {}, '素材'), close),
     free,
+    allBox,
     list,
   );
   close.addEventListener('click', () => { panel.hidden = true; onClose?.(); });
@@ -79,8 +90,22 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
     lines.push(isPhone() ? '手機真正的剩餘空間請到「設定」查看' : '電腦真正的剩餘空間請到「系統設定」查看');
     free.replaceChildren(...lines.map((t, i) => (i ? [el('br'), t] : [t])).flat());
     if (!takes.length) {
+      allBox.replaceChildren();
       list.replaceChildren(el('li', { class: 'takes-empty' }, '還沒有錄好的鏡頭'));
       return;
+    }
+    // 手機最上面：全部裝成一個檔案。只有一鏡時，那一鏡自己的按鈕就夠了
+    const refs = new Set(takes.map((t) => t.ref || t.id));
+    allBox.replaceChildren();
+    if (isPhone() && refs.size > 1) {
+      if (bytes <= SAVE_ALL_MAX_BYTES) {
+        const d = new Date();
+        const day = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+        const time = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+        allBox.append(saveAllButton([...takes].reverse(), `全部 ${takes.length} 個檔案一起存（${formatBytes(bytes)}）`, `智子素材_${day}_${time}.tar`));
+      } else {
+        allBox.append(el('p', { class: 'takes-free' }, '全部加起來超過 4 GB，請一鏡一鏡存，比較不會存到一半失敗'));
+      }
     }
     // 換過鏡頭的一鏡有好幾個檔案：放在一起，可以一次全部存
     const groups = new Map();
@@ -92,41 +117,47 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
     }));
   }
 
-  /** 一鏡好幾個檔案的標題列 */
-  function groupHead(g) {
-    const videos = g.filter((t) => t.kind !== 'audio');
-    const ready = videos.every((t) => t.status !== 'recording');
-    const title = el('strong', {}, `場 ${g[0].scene}　鏡 ${g[0].takeNo}`);
-    // 手機的大檔不能一起分享（會讓網頁重開），一段一段存
-    if (isPhone() && totalBytes(videos) > SHARE_MAX_BYTES) {
-      return el('li', { class: 'take-group' }, title,
-        el('span', {}, `錄影中換過鏡頭，分成 ${videos.length} 段。請一段一段按「存到檔案」，聲音也要存`));
-    }
-    const label = isPhone() ? `${videos.length} 段一起存到相簿` : `${videos.length} 段一起下載`;
-    const all = el('button', { type: 'button', class: 'btn star', disabled: !ready }, label);
-    all.addEventListener('click', async () => {
-      all.disabled = true;
-      all.textContent = '準備中…';
+  /** 一次存好幾個檔案：手機裝進一個 .tar（只跳一次詢問，不會漏）；電腦一個一個下載 */
+  function saveAllButton(takes, label, tarName) {
+    const button = el('button', { type: 'button', class: 'btn star', disabled: takes.some((t) => t.status === 'recording') }, label);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      button.textContent = '準備中…';
       try {
-        const files = await Promise.all(videos.map(buildFile));
-        if (isPhone() && navigator.canShare?.({ files })) {
-          await navigator.share({ files });
-          toast(`已交給系統存檔，請確認相簿裡有 ${files.length} 段`);
+        if (isPhone()) {
+          const files = [];
+          const empty = [];
+          for (const t of takes) {
+            // 空的檔案跳過並說出來，不要讓它害其他檔案都存不了
+            try { files.push(await buildFile(t)); } catch { empty.push(t.name); }
+          }
+          if (!files.length) throw new Error('沒有可以存的檔案');
+          downloadFile(buildTar(files, tarName));
+          toast(empty.length ? `有 ${empty.length} 個檔案是空的，沒有存進去：${empty.join('、')}` : DOWNLOAD_HINT, { tone: empty.length ? 'error' : undefined, ms: 9000 });
         } else {
-          for (const t of videos) await saveTake(t, { preferShare: false });
+          for (const t of takes) await saveTake(t, { preferShare: false });
           toast('已開始下載');
         }
       } catch (err) {
-        if (err?.name !== 'AbortError') toast(`沒辦法一次存全部：${err.message}。請用下面的按鈕一段一段存`, { tone: 'error', ms: 7000 });
+        toast(`沒辦法一次存全部：${err.message}。請用下面的按鈕一個一個存`, { tone: 'error', ms: 7000 });
       } finally {
-        all.disabled = false;
-        all.textContent = label;
+        button.disabled = false;
+        button.textContent = label;
       }
     });
+    return button;
+  }
+
+  /** 一鏡好幾個檔案的標題列 */
+  function groupHead(g) {
+    const videos = g.filter((t) => t.kind !== 'audio');
+    const size = formatBytes(totalBytes(g));
     return el('li', { class: 'take-group' },
-      title,
+      el('strong', {}, `場 ${g[0].scene}　鏡 ${g[0].takeNo}`),
       el('span', {}, `錄影中換過鏡頭，分成 ${videos.length} 段，每一段都要存`),
-      all,
+      isPhone()
+        ? saveAllButton(g, `這一鏡 ${g.length} 個檔案一起存（${size}）`, `${videos[0]?.name || g[0].name}.tar`)
+        : saveAllButton(videos, `${videos.length} 段一起下載`),
     );
   }
 
@@ -148,7 +179,7 @@ export function createTakesPanel({ onClose, perMinute } = {}) {
       try {
         const result = await saveTake(take, { preferShare });
         if (result === 'shared') toast('已交給系統存檔，請確認相簿裡看得到');
-        else if (result === 'downloaded') toast(isPhone() ? '跳出詢問時按「下載」。存好前不要關掉這一頁，檔案在「檔案」App 的「下載項目」' : '已開始下載', { ms: 7000 });
+        else if (result === 'downloaded') toast(isPhone() ? DOWNLOAD_HINT : '已開始下載', { ms: 7000 });
       } catch (err) {
         toast(`存檔失敗：${err.message}${isPhone() ? '。請改按另一個存檔按鈕' : ''}`, { tone: 'error', ms: 7000 });
       } finally {

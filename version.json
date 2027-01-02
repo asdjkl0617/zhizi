@@ -17,6 +17,7 @@
     "js/settings.js",
     "js/store.js",
     "js/takelog.js",
+    "js/tar.js",
     "js/util.js",
     "js/vendor/qrcode-generator.js",
     "js/vendor/vdoninja-sdk.min.js",
