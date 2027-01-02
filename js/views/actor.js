@@ -60,6 +60,11 @@ async function showGate(ctx) {
 
   const gateFrame = el('div', { class: 'gate-frame', dataset: { device: isPhone() ? 'phone' : 'computer' } }, preview, el('span', { class: 'self-name' }, ctx.me));
   watchShape(preview, gateFrame, 'shape');
+  // 不用加入通話也能存素材：網頁萬一重開過，從這裡就拿得到
+  const takesPanel = createTakesPanel();
+  const files = el('button', { type: 'button', class: 'btn ghost wide' }, '素材');
+  // 先把上次沒收尾的鏡頭改標成「中斷」，不然會一直顯示錄影中、不能存
+  files.addEventListener('click', async () => { await markInterrupted().catch(() => {}); takesPanel.open(); });
   mount(ctx.app, el('div', { class: 'gate' },
     el('div', { class: 'gate-who' },
       el('span', { class: 'avatar' }, initial(ctx.partner)),
@@ -70,7 +75,9 @@ async function showGate(ctx) {
     errorBox,
     retry,
     join,
+    files,
     el('a', { class: 'switch-id', href: '#/who' }, '換身分'),
+    takesPanel.root,
   ));
 
   const remembered = storage.get(STORE.devices, {});

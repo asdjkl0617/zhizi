@@ -425,7 +425,7 @@ body[data-theme='skytalk'] :focus-visible { outline-color: var(--star); }
 .take-actions { display: flex; gap: 10px; }
 .take-actions .btn { flex: 1; min-height: 48px; }
 .takes-empty { color: var(--sky-muted); padding: 20px 0; }
-.gate.ended .btn.ghost.wide { max-width: 360px; margin-top: 0; }
+.gate .btn.ghost.wide { max-width: 360px; margin-top: 0; }
 
 /* ==========================================================================
    Phase 3a：會議室（鏡頭、麥克風、參與者、訊息）
